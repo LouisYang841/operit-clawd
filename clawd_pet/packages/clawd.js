@@ -25,6 +25,7 @@
     { "name": "clawd_show", "description": { "zh": "显示 Clawd 桌宠", "en": "Show Clawd" }, "parameters": [] },
     { "name": "clawd_hide", "description": { "zh": "隐藏 Clawd 桌宠", "en": "Hide Clawd" }, "parameters": [] },
     { "name": "clawd_reload", "description": { "zh": "重载 Clawd（重新加载配置与界面，排障用）", "en": "Reload Clawd" }, "parameters": [] },
+    { "name": "clawd_ping", "description": { "zh": "排障：检测工具包装器和主进程 IPC，不初始化桌宠", "en": "Probe wrapper and main IPC without initializing the pet" }, "parameters": [] },
     { "name": "clawd_status", "description": { "zh": "读取 Clawd 运行状态：是否显示、位置、模式、绑定对话、最近事件、错误信息", "en": "Read Clawd status" }, "parameters": [] },
     { "name": "clawd_get_config", "description": { "zh": "读取 Clawd 完整配置", "en": "Get Clawd config" }, "parameters": [] },
     { "name": "clawd_set_config",
@@ -47,17 +48,18 @@
 */
 'use strict';
 
-function go(channel, payload) {
+async function go(channel, payload) {
+  let timer;
   try {
-    return Promise.resolve(ToolPkg.ipc.call(channel, payload || {})).then(function (r) {
-      complete(r);
-    }).catch(function (e) {
-      complete({ ok: false, error: String(e) });
+    const call=Promise.resolve(ToolPkg.ipc.call(channel,payload||{},{targetRuntime:'main'}));
+    const deadline=new Promise(function(_,reject){
+      timer=setTimeout(function(){reject(new Error('IPC response timed out: '+channel));},channel==='clawd.ping'||channel==='clawd.status'?10000:25000);
     });
-  } catch (e) {
-    complete({ ok: false, error: String(e) });
-    return null;
-  }
+    const r=await Promise.race([call,deadline]);
+    if(r===undefined||r===null||r==='')return {ok:false,error:'Empty IPC response',channel,stage:'wrapper_ipc'};
+    return r;
+  }catch(e){return {ok:false,error:String(e),channel,stage:'wrapper_ipc'};}
+  finally{if(timer)clearTimeout(timer);}
 }
 
 exports.clawd_say = function (p) { p = p || {}; return go('clawd.say', { text: p.text, anim: p.anim }); };
@@ -66,6 +68,7 @@ exports.clawd_mode = function (p) { p = p || {}; return go('clawd.mode', { mode:
 exports.clawd_show = function () { return go('clawd.show'); };
 exports.clawd_hide = function () { return go('clawd.hide'); };
 exports.clawd_reload = function () { return go('clawd.reload'); };
+exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.8',main:main}; };
 exports.clawd_status = function () { return go('clawd.status'); };
 exports.clawd_get_config = function () { return go('clawd.get_config'); };
 exports.clawd_archive = function () { return go('clawd.archive'); };

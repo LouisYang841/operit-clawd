@@ -171,7 +171,7 @@ function Screen(ctx) {
       (st && st.hostError) ? hint(ctx, "错误：" + s(st.hostError)) : ctx.UI.Spacer({ height: 0 }),
       st ? hint(ctx, "Agent 状态监听：" + s(st.runtimeHook) + " · 原生事件 " + ((st.watch || {}).nativeEvents || 0) + " · 兼容事件 " + ((st.watch || {}).fallbackEvents || 0) + " · 执行中工具 " + ((st.watch || {}).activeTools || 0)) : ctx.UI.Spacer({ height: 0 }),
       st && st.runtimeHookStatus ? hint(ctx, "运行时钩子：" + s(st.runtimeHookStatus) + "；工具钩子：" + s(st.toolLifecycleHookStatus)) : ctx.UI.Spacer({ height: 0 }),
-      hint(ctx, "为避免阻断 Operit 工具调用，已禁用全局工具拦截钩子；缺少原生运行时钩子时，仅使用消息事件近似跟随。"),
+      st && st.init ? hint(ctx, "初始化：" + s(st.init.stage) + (st.init.error ? " · " + s(st.init.error) : "")) : ctx.UI.Spacer({ height: 0 }),
       st && (st.watch || {}).unscopedTools > 0 ? hint(ctx, "有工具事件缺少对话 ID；仅在开启「同步所有对话」且观察到用户回合时同步；归属仍是推断。") : ctx.UI.Spacer({ height: 0 }),
       ctx.UI.Row({ fillMaxWidth: true, spacing: 8 }, [
         btn(ctx, "显示", "visibility", function () { return call(ctx, "clawd_show").then(refresh); }),

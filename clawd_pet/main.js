@@ -386,6 +386,7 @@ const DEFAULTS = {
 let Host = null, ctx = null, hostReady = false, hostError = '';
 let settings = null;
 let pollTimer = null, initPromise = null, started = false;
+let initStage='not_started', initError='', initAt=0;
 let lastTickError = '';
 let lastEvent = null;
 let chatFail = '';          // 最近一次发消息失败的原因（clawd_status.chatFail）
@@ -715,7 +716,7 @@ function onDshNativeState(p) {
 
 // Independent compatibility reducer. Message completion is a candidate, not a
 // guarantee of an entire agent turn. Time never manufactures a success signal.
-let toolLifecycleHookStatus='disabled_for_tool_safety';
+let toolLifecycleHookStatus='not_registered';
 let fallbackWatch={turns:Object.create(null),active:[],seenUsers:[],seenDone:[],reaped:[],done:0,lastSweep:0};
 function fallbackEnabled(){
   return !!settings&&!!settings.watch&&settings.watch.enabled!==false&&watchInfo.nativeEvents===0;
@@ -823,8 +824,7 @@ function touchToolTurns(tool,now,ended){
     t.lastAt=now;if(ended)t.lastToolEnd=now;
   }
 }
-// Retained for future observer-only API; never registered by this version.
-function observeToolLifecycle(event){
+function onToolLifecycleHook(event){
   const name=String(event&&(event.eventName||event.event)||'');
   // Observation only: null is the documented no-decision value. Do not run
   // initialization, UI calls or async work in the synchronous interception path.
@@ -1947,11 +1947,17 @@ function onTick() {
 
 // ==================== 初始化 ====================
 async function init() {
+  initAt=Date.now(); initError=''; initStage='load_settings';
   await loadSettings();
+  initStage='ensure_sprites';
   try { await ensureSprites(); } catch (e) { spriteInfo = 'error: ' + e; }
+  initStage='load_stats';
   try { await loadStats(); } catch (e) { lastTickError = 'stats: ' + e; }
+  initStage='load_native_host';
   await ensureHost();
+  initStage='check_pack_inbox';
   if(hostReady) await checkPackInbox();
+  initStage='show_pet';
   if (settings.pet.visible !== false) {
     const r = await showPet();
     if (!r.ok) throw new Error(r.error || 'show failed');
@@ -1961,22 +1967,36 @@ async function init() {
       try { onTick(); } catch (e) { lastTickError = String(e); }
     }, TICK_MS);
   }
+  initStage='ready';
 }
 function ensureInit() {
   if (!initPromise) {
-    initPromise = init().catch(function (e) { initPromise = null; hostError = String(e); throw e; });
+    initPromise = init().catch(function (e) { initError=String(e); initPromise = null; hostError = String(e); throw e; });
   }
   return initPromise;
 }
 
 // ==================== IPC ====================
-function reg(name, fn) {
-  ToolPkg.ipc.on('clawd.' + name, function (payload, meta) {
-    return ensureInit().catch(function () { }).then(function () {
-      return fn(payload || {}, meta);
-    }).catch(function (e) { return { ok: false, error: String(e) }; });
+function initSnapshot() {
+  return {stage:initStage,error:initError,startedAt:initAt,settingsLoaded:!!settings,hostReady:hostReady};
+}
+function waitForInit() {
+  return new Promise(function(resolve,reject){
+    const timer=setTimeout(function(){reject(new Error('Initialization still pending: '+initStage));},8000);
+    ensureInit().then(function(v){clearTimeout(timer);resolve(v);},function(e){clearTimeout(timer);reject(e);});
   });
 }
+function reg(name, fn) {
+  ToolPkg.ipc.on('clawd.' + name, async function (payload, meta) {
+    try {
+      // Diagnostic queries must never wait on resources or the overlay.
+      if (name!=='status' && name!=='ping' && !(name==='get_config'&&settings)) await waitForInit();
+      const value=await fn(payload||{},meta);
+      return value===undefined||value===null ? {ok:false,error:'Empty IPC handler result',channel:'clawd.'+name,version:PACKAGE_VERSION,init:initSnapshot()} : value;
+    }catch(e){return {ok:false,error:String(e),channel:'clawd.'+name,version:PACKAGE_VERSION,init:initSnapshot()};}
+  });
+}
+reg('ping',function(){return {ok:true,version:PACKAGE_VERSION,stage:'main_ipc',init:initSnapshot()};});
 
 reg('petpack_import', async function () {
   const meta=await importInbox(true);if(!meta)return {ok:false,error:'pet-import.zip not found'};
@@ -1996,18 +2016,18 @@ reg('petpack_list', async function(){
 });
 reg('status', async function () {
   return {
-    ok: true, version: PACKAGE_VERSION, hostReady: hostReady, hostError: hostError, lastTickError: lastTickError,
+    ok: true, version: PACKAGE_VERSION, init: initSnapshot(), hostReady: hostReady, hostError: hostError, lastTickError: lastTickError,
     native: hostReady ? nativeState() : null, busy: busy,
     pageWorkSync: hostReady ? agentWorkState() : null,
     speaking: speech.current, queue: speech.queue.length,
-    chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
-    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, petPack:{id:settings.pet.packId||'default',meta:activePackMeta,error:petPackError}, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
+    chat: settings ? settings.chat : null, lastReplyAt: lastReply.at, lastEvent: lastEvent,
+    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, petPack:{id:settings&&settings.pet?settings.pet.packId||'default':null,meta:activePackMeta,error:petPackError}, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
     runtimeHookStatus: watchInfo.nativeEvents ? 'observed' : runtimeHookStatus !== 'not_registered' ? runtimeHookStatus : typeof ToolPkg.registerChatRuntimeHook !== 'function' ? 'unavailable_in_this_context' : 'registration_not_observed_in_this_context',
-    toolLifecycleHookStatus: 'disabled_for_tool_safety',
+    toolLifecycleHookStatus: watchInfo.toolEvents ? 'observed' : toolLifecycleHookStatus !== 'not_registered' ? toolLifecycleHookStatus : 'registration_not_observed_in_this_context',
     hookRegistrationLocal: {runtime:runtimeHookStatus,tool:toolLifecycleHookStatus},
     runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
     toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
-    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'global lifecycle interception disabled; message-only fallback', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'message_only', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:false },
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'binary_working', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:true },
     sprReady: sprSrc ? !sprErr : null, sprSrc: sprSrc, sprErr: sprErr,
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
@@ -2126,10 +2146,11 @@ function registerToolPkg() {
     toolLifecycleHookStatus = 'not_needed';
   } catch (e) {
     runtimeHookStatus = 'failed: ' + e;
-    // Safety: ToolLifecycleHook also participates in synchronous interception.
-    // The host blocks ordinary tools on hook execution/decoding failure.
-    // No observation-only filter exists in the known API. Do not register it.
-    toolLifecycleHookStatus = 'disabled_for_tool_safety';
+    try {
+      if (typeof ToolPkg.registerToolLifecycleHook !== 'function') throw new Error('registerToolLifecycleHook unavailable');
+      ToolPkg.registerToolLifecycleHook({ id: 'clawd_tool_lifecycle', function: onToolLifecycleHook });
+      toolLifecycleHookStatus = 'registered';
+    } catch (err) { toolLifecycleHookStatus = 'failed: ' + err; }
   }
   // 标签联动：消息落库 → 读 <clawd>/moodlet；系统提示词 → 告诉 AI 有 <clawd>；渲染 → 主对话卡片
   try { ToolPkg.registerChatMessageHook({ id: 'clawd_chat_message', function: onChatMessageHook }); }
@@ -2214,6 +2235,4 @@ exports.onInputMenuToggle = onInputMenuToggle;
 exports.onPromptInput = onPromptInput;
 exports.onLifecycle = onLifecycle;
 exports.onChatRuntimeHook = onChatRuntimeHook;
-// Keep the old export as a no-op for stale named callbacks during upgrade.
-function onToolLifecycleHook() { return null; }
 exports.onToolLifecycleHook = onToolLifecycleHook;
