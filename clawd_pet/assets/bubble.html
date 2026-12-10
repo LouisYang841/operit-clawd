@@ -56,7 +56,7 @@ button:active{transform:scale(.94)}
 <body>
 <div id="root">
   <div id="input">
-    <div id="title">跟 Clawd 说点什么</div>
+    <div id="title">说点什么</div>
     <div class="row"><textarea id="ta" rows="1" placeholder="…"></textarea><button id="send">发送</button></div>
     <div class="tail"></div>
   </div>
@@ -157,7 +157,7 @@ window.bubble = function (evt, data) {
       break;
     case 'input':
       setInput(true);
-      document.getElementById('title').textContent = data.title || '跟 Clawd 说点什么';
+      document.getElementById('title').textContent = data.title || '说点什么';
       ta.placeholder = data.placeholder || '…';
       if (data.draft !== undefined) ta.value = data.draft;
       autoGrow(); refreshTails(); setTimeout(reportSize, 0);

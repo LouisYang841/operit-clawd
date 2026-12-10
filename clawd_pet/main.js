@@ -1468,18 +1468,19 @@ async function buildArchive() {
 // ==================== 交互 ====================
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
-// 当前皮肤的显示名：导入的 petpack 用 name/displayName，内置鲸鱼用 pet.json 的 displayName，
-// 都没有（旧像素皮肤）才退回 'Clawd'。名字可能很长，标题限 24 字。
+// 当前皮肤的显示名：导入的 petpack 用 name/displayName，内置鲸鱼用 pet.json 的 displayName。
+// 没名字（或只剩 id slug）就返回空串，由调用方退回不带名字的说法。名字限 24 字。
 function petName() {
   const m = activePackMeta;
   const n = String((m && m.name) || '').trim();
-  return n ? n.slice(0, 24) : 'Clawd';
+  if (!n || n === String(m.id || '')) return '';
+  return n.slice(0, 24);
 }
 
 function openInput() {
   stopSpeech();
   const who = petName();
-  bubbleCall('input', { title: busy ? who + ' 还在想上一句…' : '跟 ' + who + ' 说点什么', draft: draft });
+  bubbleCall('input', { title: busy ? (who ? who + ' 还在想上一句…' : '还在想上一句…') : (who ? '跟 ' + who + ' 说点什么' : '说点什么'), draft: draft });
   try { Host.callStatic('setInputMode', ctx, true); } catch (e) { hostError = 'setInputMode: ' + e; }
 }
 
