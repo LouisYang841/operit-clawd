@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.9'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.10'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -387,7 +387,6 @@ let Host = null, ctx = null, hostReady = false, hostError = '';
 let settings = null;
 let pollTimer = null, initPromise = null, started = false;
 let initStage='not_started', initError='', initAt=0;
-let hostStage='not_started', hostLoadError='';
 let lastTickError = '';
 let lastEvent = null;
 let chatFail = '';          // 最近一次发消息失败的原因（clawd_status.chatFail）
@@ -504,9 +503,7 @@ async function ensureHost(force) {
     try { Host.callStatic('version'); return true; } catch (e) { hostReady = false; }
   }
   try {
-    hostStage='read_dex_resource'; hostLoadError='';
     const src = await ToolPkg.readResource(DEX_KEY, 'clawd_host.dex', true);
-    if(typeof src!=='string'||!src.trim())throw new Error('Empty DEX resource path');
     // 用带时间戳的副本加载，避开引擎对同一路径 loadDex 的去重（热更新 dex 时必要）
     let loadPath = src;
     if (force) {
@@ -518,17 +515,13 @@ async function ensureHost(force) {
       const stamp = CFG_DIR + '/.host.' + Date.now() + '.dex';
       try { await Tools.Files.copy(src, stamp); loadPath = stamp; } catch (e) { loadPath = src; }
     }
-    hostStage='load_dex';
     Java.loadDex(loadPath, { childFirstPrefixes: ['clawd_pet.'] });
-    hostStage='resolve_host_class';
     Host = Java.type(HOST_CLASS);
-    hostStage='get_application_context';
     ctx = Java.getApplicationContext();
-    hostStage='ready';
     hostReady = true; hostError = '';
     return true;
   } catch (e) {
-    hostReady = false; hostLoadError=String(e); hostError = 'ensureHost['+hostStage+']: ' + hostLoadError;
+    hostReady = false; hostError = 'ensureHost: ' + String(e);
     return false;
   }
 }
@@ -723,7 +716,7 @@ function onDshNativeState(p) {
 
 // Independent compatibility reducer. Message completion is a candidate, not a
 // guarantee of an entire agent turn. Time never manufactures a success signal.
-let toolLifecycleHookStatus='disabled_for_tool_safety';
+let toolLifecycleHookStatus='not_registered';
 let fallbackWatch={turns:Object.create(null),active:[],seenUsers:[],seenDone:[],reaped:[],done:0,lastSweep:0};
 function fallbackEnabled(){
   return !!settings&&!!settings.watch&&settings.watch.enabled!==false&&watchInfo.nativeEvents===0;
@@ -831,12 +824,11 @@ function touchToolTurns(tool,now,ended){
     t.lastAt=now;if(ended)t.lastToolEnd=now;
   }
 }
-// Kept for a future observation-only API; never registered in this release.
-function observeToolLifecycle(event){
+function onToolLifecycleHook(event){
   const name=String(event&&(event.eventName||event.event)||'');
   // Observation only: null is the documented no-decision value. Do not run
   // initialization, UI calls or async work in the synchronous interception path.
-  if(name==='tool_call_intercept')return null;
+  try{if(name==='tool_call_intercept')return {action:'allow'};}catch(e){return {action:'allow'};}
   try{
     if(!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name))return null;
     watchInfo.toolEvents++;
@@ -1962,7 +1954,7 @@ async function init() {
   initStage='load_stats';
   try { await loadStats(); } catch (e) { lastTickError = 'stats: ' + e; }
   initStage='load_native_host';
-  if(!(await ensureHost()))throw new Error(hostError||'Native host not ready');
+  await ensureHost();
   initStage='check_pack_inbox';
   if(hostReady) await checkPackInbox();
   initStage='show_pet';
@@ -1986,7 +1978,7 @@ function ensureInit() {
 
 // ==================== IPC ====================
 function initSnapshot() {
-  return {stage:initStage,error:initError,startedAt:initAt,settingsLoaded:!!settings,hostReady:hostReady,hostStage:hostStage,hostLoadError:hostLoadError};
+  return {stage:initStage,error:initError,startedAt:initAt,settingsLoaded:!!settings,hostReady:hostReady};
 }
 function waitForInit() {
   return new Promise(function(resolve,reject){
@@ -2031,11 +2023,11 @@ reg('status', async function () {
     chat: settings ? settings.chat : null, lastReplyAt: lastReply.at, lastEvent: lastEvent,
     work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, petPack:{id:settings&&settings.pet?settings.pet.packId||'default':null,meta:activePackMeta,error:petPackError}, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
     runtimeHookStatus: watchInfo.nativeEvents ? 'observed' : runtimeHookStatus !== 'not_registered' ? runtimeHookStatus : typeof ToolPkg.registerChatRuntimeHook !== 'function' ? 'unavailable_in_this_context' : 'registration_not_observed_in_this_context',
-    toolLifecycleHookStatus: 'disabled_for_tool_safety',
+    toolLifecycleHookStatus: watchInfo.toolEvents ? 'observed' : toolLifecycleHookStatus !== 'not_registered' ? toolLifecycleHookStatus : 'registration_not_observed_in_this_context',
     hookRegistrationLocal: {runtime:runtimeHookStatus,tool:toolLifecycleHookStatus},
     runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
     toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
-    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'global lifecycle interception disabled; message-only fallback', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'message_only', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:false },
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'binary_working', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:true },
     sprReady: sprSrc ? !sprErr : null, sprSrc: sprSrc, sprErr: sprErr,
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
@@ -2154,9 +2146,11 @@ function registerToolPkg() {
     toolLifecycleHookStatus = 'not_needed';
   } catch (e) {
     runtimeHookStatus = 'failed: ' + e;
-    // Do not register a global tool interception hook for a cosmetic feature.
-    // Operit can block unrelated tools if that hook fails before returning.
-    toolLifecycleHookStatus = 'disabled_for_tool_safety';
+    try {
+      if (typeof ToolPkg.registerToolLifecycleHook !== 'function') throw new Error('registerToolLifecycleHook unavailable');
+      ToolPkg.registerToolLifecycleHook({ id: 'clawd_tool_lifecycle', function: onToolLifecycleHook });
+      toolLifecycleHookStatus = 'registered';
+    } catch (err) { toolLifecycleHookStatus = 'failed: ' + err; }
   }
   // 标签联动：消息落库 → 读 <clawd>/moodlet；系统提示词 → 告诉 AI 有 <clawd>；渲染 → 主对话卡片
   try { ToolPkg.registerChatMessageHook({ id: 'clawd_chat_message', function: onChatMessageHook }); }
@@ -2208,8 +2202,6 @@ function tryBoot(attempt) {
     const st = nativeState();
     if (!st || !st.visible) return showPet();
   }).catch(function () {
-    // A missing ToolPkg target is an installation/context problem, not a transient window failure.
-    if (/package\/toolpkg runtime target is empty/i.test(hostLoadError)) return;
     if (attempt >= 24 || bootTimer) return;
     bootTimer = setTimeout(function () { bootTimer = null; tryBoot(attempt + 1); }, 5000);
   });
@@ -2243,6 +2235,4 @@ exports.onInputMenuToggle = onInputMenuToggle;
 exports.onPromptInput = onPromptInput;
 exports.onLifecycle = onLifecycle;
 exports.onChatRuntimeHook = onChatRuntimeHook;
-// Legacy named callback, for stale registrations only. A cold restart is still required.
-function onToolLifecycleHook() { return null; }
 exports.onToolLifecycleHook = onToolLifecycleHook;
