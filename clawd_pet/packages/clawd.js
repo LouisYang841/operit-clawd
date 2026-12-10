@@ -68,7 +68,7 @@ exports.clawd_mode = function (p) { p = p || {}; return go('clawd.mode', { mode:
 exports.clawd_show = function () { return go('clawd.show'); };
 exports.clawd_hide = function () { return go('clawd.hide'); };
 exports.clawd_reload = function () { return go('clawd.reload'); };
-exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.10',main:main}; };
+exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.11',main:main}; };
 exports.clawd_status = function () { return go('clawd.status'); };
 exports.clawd_get_config = function () { return go('clawd.get_config'); };
 exports.clawd_archive = function () { return go('clawd.archive'); };

@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.10'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.11'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';

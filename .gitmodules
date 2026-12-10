@@ -1,3 +1,0 @@
-[submodule "third_party/dsh-attention"]
-	path = third_party/dsh-attention
-	url = https://github.com/AnLifeX/dsh-attention.git

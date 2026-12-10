@@ -66,7 +66,7 @@
 
 ### Fork 开发者：替换随 ToolPkg 发布的默认宠物
 
-不必改主控 JS，也不必把鲸娘图集上传到自己的仓库。构建脚本优先读取仓库根目录的 `default-pet/`；不存在该目录时才读取固定版本的鲸娘子模块。
+不必改主控 JS，也不必把鲸娘图集上传到自己的仓库。构建脚本优先读取仓库根目录的 `default-pet/`；不存在该目录时，构建脚本只从固定提交的 DSH Go 仓库下载鲸娘清单、22 张 PNG 图集及原始素材声明，并校验锁定的 Git blob 哈希。
 
 1. Fork 本仓库，使用默认的 `main` 分支即可（也可使用 `feat/universal-petpacks` 开发分支）。
 2. 在仓库根目录新建 `default-pet/`，解压自己的素材包至该目录。例如 Codex：
@@ -135,12 +135,11 @@ DSH Go 则使用 `pack.json` 和清单中 `animations.*.sheet` 引用的所有 P
 本地构建（JDK 17、Android SDK platform 35 / build-tools 35.0.0、Python 3）：
 
 ```bash
-git submodule update --init --recursive
 python3 -m pip install Pillow==11.3.0
 bash tools/build-toolpkg.sh
 ```
 
-产物位于 `dist/clawd_pet.toolpkg`。构建时素材会被内联，不需要用户安装后联网下载；某些格式的非标准扩展行为由 ClawdPet 的状态调度替代。若要恢复默认鲸娘，删除自定义 `default-pet/` 后重新构建即可。更多信息见 [素材来源和构建](docs/whale-assets.md)。
+产物位于 `dist/clawd_pet.toolpkg`。默认素材构建时需要访问 GitHub Raw；素材会被内联，用户安装后无需联网下载；某些格式的非标准扩展行为由 ClawdPet 的状态调度替代。若要恢复默认鲸娘，删除自定义 `default-pet/` 后重新构建即可。更多信息见 [素材来源和构建](docs/whale-assets.md)。
 
 ## 可用动作（`anim`）
 
@@ -165,6 +164,6 @@ cd clawd_pet/native-src && ./build.sh   # 需要 openjdk-17、android.jar(API 26
 
 ## 协议
 
-[AGPL-3.0](LICENSE)。代码与原版 Clawd 像素素材使用此协议；内置鲸鱼娘衍生动画采用 CC BY-NC-SA 4.0，分发须遵守非商业使用、署名与相同方式共享要求。自定义宠物素材遵守其各自的许可。详见 [素材来源和构建](docs/whale-assets.md)。
+[AGPL-3.0](LICENSE)。代码与原版 Clawd 像素素材使用此协议；内置 DSH Go 鲸娘素材独立于代码许可，保留上游版权声明与原有授权要求；依据 [作者公开回复](https://github.com/ccch1mneyyy/dsh-Go/issues/886#issuecomment-6825923704) 仅用于非商业开源项目，并标注作者及仓库链接（该回复原针对另一项目，未取得本项目的单独授权）。自定义宠物素材遵守其各自的许可。详见 [素材来源和构建](docs/whale-assets.md)。
 
 作者：[@watersalt0305](https://github.com/watersalt0305)（Mishio）& Claude

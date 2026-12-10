@@ -1,20 +1,47 @@
 #!/usr/bin/env python3
 """Embed a data-only default pet. Local default-pet/ overrides the pinned whale."""
-import base64, json, shutil, sys
+import base64, hashlib, json, shutil, sys, tempfile, time
+from urllib.request import Request, urlopen
 from pathlib import Path
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
 local = root / 'default-pet'
-upstream = root / 'third_party/dsh-attention/assets/pet'
-source = local if local.is_dir() else upstream
 pkg = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root / 'clawd_pet'
-if source == local:
-    attribution = json.loads((source/'attribution.json').read_text(encoding='utf-8'))
+# Only fetch locked data files, never execute or clone the upstream app.
+# A local custom pack overrides the default and remains usable offline.
+def fetch_default(dest):
+    lock = json.loads((root/'tools/dsh-go-whale.lock.json').read_text(encoding='utf-8'))
+    prefix = 'app/assets/pets/whale-girl/'
+    for path, entry in lock['files'].items():
+        name = 'LICENSE.txt' if path == 'ASSETS.md' else path.removeprefix(prefix)
+        if (path != 'ASSETS.md' and not path.startswith(prefix)) or '/' in name or name.startswith('.'):
+            raise SystemExit('Unexpected locked asset path: '+path)
+        url = 'https://raw.githubusercontent.com/'+lock['repository']+'/'+lock['commit']+'/'+path
+        for attempt in range(3):
+            try:
+                with urlopen(Request(url, headers={'User-Agent':'ClawdPet-build'}), timeout=30) as response:
+                    raw = response.read(entry['size']+1)
+                break
+            except OSError:
+                if attempt == 2: raise
+                time.sleep(attempt+1)
+        digest = hashlib.sha1(b'blob '+str(len(raw)).encode('ascii')+b'\x00'+raw).hexdigest()
+        if len(raw)!=entry['size'] or digest!=entry['gitBlobSha1']:
+            raise SystemExit('Pinned upstream asset mismatch: '+path)
+        (dest/name).write_bytes(raw)
+    shutil.copyfile(root/'tools/dsh-go-whale-notice.md', dest/'NOTICE.md')
+    shutil.copyfile(root/'tools/dsh-go-whale-attribution.json', dest/'attribution.json')
+    print('Using pinned DSH Go whale-girl '+lock['commit'])
+
+temporary = None
+if local.is_dir():
+    source = local
 else:
-    attribution = dict(author='上善无形; ZipZipPipe; QYQCAMIAO; knight-dotcom9',
-        license='CC BY-NC-SA 4.0',
-        source='https://github.com/AnLifeX/dsh-attention/tree/79af6b3036af95dc3499217a046c4503f7e3d505/assets/pet')
+    temporary = tempfile.TemporaryDirectory(prefix='clawd-dsh-go-')
+    source = Path(temporary.name)
+    fetch_default(source)
+attribution = json.loads((source/'attribution.json').read_text(encoding='utf-8'))
 for key in ('author','license','source'):
     if not isinstance(attribution.get(key),str) or not attribution[key].strip():
         raise SystemExit('Missing attribution: '+key)
@@ -97,4 +124,7 @@ notice.mkdir(parents=True,exist_ok=True)
 for filename in ('LICENSE.txt','NOTICE.md',name):
     shutil.copyfile(source/filename,notice/filename)
 (notice/'attribution.json').write_text(json.dumps(attribution,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-(notice/'INTEGRATION.txt').write_text('Artwork embedded unchanged as base64; timing and state mappings adapted in plugin code. Artwork license: '+attribution['license']+'\nUpstream: '+attribution['source']+'\n',encoding='utf-8')
+(notice/'INTEGRATION.txt').write_text('Artwork embedded unchanged as base64; original manifest preserved in notices; state mappings interpreted by plugin code. Artwork license: '+attribution['license']+'\nUpstream: '+attribution['source']+'\n',encoding='utf-8')
+
+if temporary is not None:
+    temporary.cleanup()

@@ -1,0 +1,102 @@
+{
+  "repository": "ccch1mneyyy/dsh-Go",
+  "commit": "2a5a8514ca31769e064af496e60042e4b87600f0",
+  "files": {
+    "ASSETS.md": {
+      "gitBlobSha1": "7be5fdff1001200c6a0cebbe9c2905796df735f1",
+      "size": 4904
+    },
+    "app/assets/pets/whale-girl/building.png": {
+      "gitBlobSha1": "40794a656f14d6e7434b8288fd6ea27037eb1b60",
+      "size": 3089
+    },
+    "app/assets/pets/whale-girl/carrying.png": {
+      "gitBlobSha1": "82cf9e35fc9816800ffa8a8c9ec6506ca5218ef5",
+      "size": 1686
+    },
+    "app/assets/pets/whale-girl/compacting.png": {
+      "gitBlobSha1": "63c2105dfd60519f17dfbf7b82f07896cb3836ab",
+      "size": 2614
+    },
+    "app/assets/pets/whale-girl/conducting.png": {
+      "gitBlobSha1": "7b686b95b4532f6db2bfe27e4d4bc7777558e080",
+      "size": 2567
+    },
+    "app/assets/pets/whale-girl/drag.png": {
+      "gitBlobSha1": "da65b40e652f020a8611eb50c542a68dddb84277",
+      "size": 1907
+    },
+    "app/assets/pets/whale-girl/error.png": {
+      "gitBlobSha1": "eb00fa73449c17cde316e95c7894fefa14390c1f",
+      "size": 1913
+    },
+    "app/assets/pets/whale-girl/happy.png": {
+      "gitBlobSha1": "9527224063413e6aea6bfc276bff13daea1b38e7",
+      "size": 2225
+    },
+    "app/assets/pets/whale-girl/idle-look.png": {
+      "gitBlobSha1": "ae7092aa820f5584a5a6c23c08dfd2791b46b348",
+      "size": 1776
+    },
+    "app/assets/pets/whale-girl/idle-spout.png": {
+      "gitBlobSha1": "de6fe4fb700c17f804671647e5f720e33ace95dc",
+      "size": 2177
+    },
+    "app/assets/pets/whale-girl/idle.png": {
+      "gitBlobSha1": "4b12faca3fe6b4422afc1b5dca0c6b2d25470127",
+      "size": 2001
+    },
+    "app/assets/pets/whale-girl/music.png": {
+      "gitBlobSha1": "ff22278f89d673987b51a96f39d45c9014080e70",
+      "size": 1979
+    },
+    "app/assets/pets/whale-girl/notification.png": {
+      "gitBlobSha1": "8e381247599453979c77c861e8bcfe74e9fbd247",
+      "size": 1466
+    },
+    "app/assets/pets/whale-girl/pack.json": {
+      "gitBlobSha1": "9050e4ad785d10cbf12142d8701cc0a52058d358",
+      "size": 12453
+    },
+    "app/assets/pets/whale-girl/poke-left.png": {
+      "gitBlobSha1": "95fa632cb8fa7e12a7e2cfeea31cfa01cddb16fa",
+      "size": 1707
+    },
+    "app/assets/pets/whale-girl/poke-right.png": {
+      "gitBlobSha1": "4706d8bb83b390290d4e50b3d5e7518f7c2e6f2a",
+      "size": 1745
+    },
+    "app/assets/pets/whale-girl/sleeping.png": {
+      "gitBlobSha1": "e38b10d5792a8f12cd4a4dfffbbe313376a6c83f",
+      "size": 1570
+    },
+    "app/assets/pets/whale-girl/smile-hearts.png": {
+      "gitBlobSha1": "936fede3d253552cc8e8625586f4ad1da7322b03",
+      "size": 2550
+    },
+    "app/assets/pets/whale-girl/swim.png": {
+      "gitBlobSha1": "6af0619895a7dd34e767663e58afc17cc500116f",
+      "size": 2360
+    },
+    "app/assets/pets/whale-girl/thinking.png": {
+      "gitBlobSha1": "e5988b2e00b6be6ba3b46522cded592991edec5a",
+      "size": 2326
+    },
+    "app/assets/pets/whale-girl/thumbs-up.png": {
+      "gitBlobSha1": "152d20d7ea792bd6f390e92b3d2032134734e40d",
+      "size": 2229
+    },
+    "app/assets/pets/whale-girl/tickle.png": {
+      "gitBlobSha1": "573c0c149467705418e3124d4b267319c027669a",
+      "size": 2522
+    },
+    "app/assets/pets/whale-girl/typing.png": {
+      "gitBlobSha1": "0e09533d86579ee4e148d073c5ecaf2a31734eab",
+      "size": 1835
+    },
+    "app/assets/pets/whale-girl/waking.png": {
+      "gitBlobSha1": "5a806f0317b6c842aaf46d3fdc52a31a18c64811",
+      "size": 1989
+    }
+  }
+}
