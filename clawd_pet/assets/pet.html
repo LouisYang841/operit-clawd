@@ -144,7 +144,7 @@ function flash(name, ms) {
 
 // 当前该显示什么（不含 flash）
 function baseState() {
-  if (work) return miniOf(work);
+  if (work) return CFG.importedPack && SPR[work] ? work : miniOf(work);
   var idle = Date.now() - lastActive;
   if (idle > CFG.sleepAfterMs) return mode === 'mini' ? 'mini_sleep' : (late() ? 'collapse' : 'sleep');
   if (mode === 'mini') return 'mini_idle';
@@ -165,6 +165,7 @@ function idlePool() {
   var p = ['look', 'look', 'reading', 'bubble', 'yawn', 'sweeping', 'carrying', 'designing', 'walk', 'walk', 'wave', 'spin'];
   if (h >= 6 && h < 10) p.push('coffee', 'coffee', 'yawn');
   if (h >= 22 || h < 5) p.push('yawn', 'doze', 'doze', 'outlaw');
+  if (CFG.importedPack) return p.filter(function(n){return ['look','bubble','yawn','doze','walk','spin','coffee'].indexOf(n)>=0;}).filter(has).filter(unlocked);
   if (CFG.musicIdle) p.push('headphones');
   p.push('headphones', 'wizard', 'jelly');   // 养成解锁后才会真正出现
   // 像素皮肤：会敲键盘/开终端/写东西的动作只留给工作态，发呆时不出现

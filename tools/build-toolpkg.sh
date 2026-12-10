@@ -19,9 +19,14 @@ python3 tools/bundle-whale.py "$WORK/pkg"
 cp LICENSE "$WORK/pkg/licenses/AGPL-3.0.txt"
 rm -rf "$WORK/pkg/native-src"
 python3 - "$WORK/pkg" "$ROOT/dist/clawd_pet.toolpkg" <<'PY'
-import json,sys,zipfile
+import json,re,sys,zipfile
 from pathlib import Path
 p,o=map(Path,sys.argv[1:]);m=json.loads((p/'manifest.json').read_text())
+main=p/'main.js'
+source=main.read_text(encoding='utf-8')
+source,count=re.subn(r'^const PACKAGE_VERSION = [^;\n]+;',lambda _: 'const PACKAGE_VERSION = '+json.dumps(m['version'])+';',source,flags=re.M)
+if count!=1: raise SystemExit('Expected one PACKAGE_VERSION declaration')
+main.write_text(source,encoding='utf-8')
 for r in m['resources']:
     if not (p/r['path']).is_file(): raise SystemExit('Missing resource '+r['path'])
 with zipfile.ZipFile(o,'w',zipfile.ZIP_DEFLATED) as z:

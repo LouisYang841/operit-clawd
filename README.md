@@ -35,7 +35,9 @@
 - 优先使用 Operit 的 ChatRuntimeHook；原生钩子注册失败时尝试 ToolLifecycleHook，并利用消息落库事件补充思考/完成动作。
 - 兼容模式不是完整的原生 Agent 状态机：消息落库用于近似判断一轮完成；工具事件可能没有 chatId，此时仅在「同步所有对话」模式下使用，不猜测其所属对话。
 - 如果桌宠不跟随，调用 `clawd_status`，检查 `runtimeHookStatus`、`toolLifecycleHookStatus`、`runtimeHookAvailable`、`watch.nativeEvents`、`watch.toolEvents`、`watch.fallbackEvents` 和 `watch.last`。这些字段用于区别 API 缺失、注册失败、无事件与监听范围问题。
-- 兼容监听不会解析 AI 回复正文中的工具标签来推测真实工具调用。新修复仍需在实际 Operit 版本上验证。
+- 兼容监听不会解析 AI 回复正文中的工具标签来推测真实工具调用。v1.0.4 已有真机日志确认工具生命周期事件到达（原生事件为 0，兼容及工具事件增长）。
+- v1.0.5：兼容模式使用正在执行的工具数计算忙碌阈值，遵循最短动作停留时间；观察到用户回合时在工具间隙保持思考，没有观察到回合时短暂保留上一个动作后回待机，不凭超时庆祝。完成消息加 3 秒静默窗口仍为近似判定。短工具可能被合并以避免闪动。
+- `watch.transitions` 记录最近工作动作切换，`watch.activeTools` 记录当前并发工具数；`hookRegistrationLocal` 保留本实例注册记录，`observed` 表示实际收到事件。v1.0.5 尚需真机复测。
 
 ## 更换宠物包
 

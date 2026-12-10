@@ -169,7 +169,7 @@ function Screen(ctx) {
     kids.push(card(ctx, "运行状态", [
       ctx.UI.Text({ text: stLine, style: "bodyMedium", color: (st && st.hostReady) ? C.ok : C.err }),
       (st && st.hostError) ? hint(ctx, "错误：" + s(st.hostError)) : ctx.UI.Spacer({ height: 0 }),
-      st ? hint(ctx, "Agent 状态监听：" + s(st.runtimeHook) + " · 原生事件 " + ((st.watch || {}).nativeEvents || 0) + " · 兼容事件 " + ((st.watch || {}).fallbackEvents || 0)) : ctx.UI.Spacer({ height: 0 }),
+      st ? hint(ctx, "Agent 状态监听：" + s(st.runtimeHook) + " · 原生事件 " + ((st.watch || {}).nativeEvents || 0) + " · 兼容事件 " + ((st.watch || {}).fallbackEvents || 0) + " · 执行中工具 " + ((st.watch || {}).activeTools || 0)) : ctx.UI.Spacer({ height: 0 }),
       st && st.runtimeHookStatus ? hint(ctx, "运行时钩子：" + s(st.runtimeHookStatus) + "；工具钩子：" + s(st.toolLifecycleHookStatus)) : ctx.UI.Spacer({ height: 0 }),
       st && (st.watch || {}).unscopedTools > 0 ? hint(ctx, "有工具事件缺少对话 ID；仅在开启「同步所有对话」时同步这些工具动作。") : ctx.UI.Spacer({ height: 0 }),
       ctx.UI.Row({ fillMaxWidth: true, spacing: 8 }, [
@@ -245,10 +245,10 @@ function Screen(ctx) {
     var w = cfg.watch || {}, id = cfg.idle || {};
     kids.push(card(ctx, "动作与状态", [
       switchRow(ctx, "同步对话状态", "AI 思考、输出或调用工具时，Clawd 做出对应动作", w.enabled !== false, function (v) { return patch({ watch: { enabled: v } }); }),
-      switchRow(ctx, "同步所有对话", "关闭时仅同步绑定的对话", w.scope === "all", function (v) { return patch({ watch: { scope: v ? "all" : "bound" } }); }),
+      switchRow(ctx, "同步所有对话", "关闭时仅同步绑定对话；兼容钩子缺少对话 ID 时，工具动作仅在全部对话模式可用", w.scope === "all", function (v) { return patch({ watch: { scope: v ? "all" : "bound" } }); }),
       switchRow(ctx, "按工具类型区分动作", "终端→调试，搜索→看书，绘图→画画，写文件→搭积木", w.toolDetail !== false, function (v) { return patch({ watch: { toolDetail: v } }); }),
-      stepper(ctx, "忙碌阈值", w.busyAt, "次", 1, 2, 30, function (n) { return patch({ watch: { busyAt: n } }); }, "一轮内调用工具达到此数，切换为忙碌"),
-      stepper(ctx, "过载阈值", w.crazyAt, "次", 1, 3, 60, function (n) { return patch({ watch: { crazyAt: n } }); }, "达到此数，切换为过载"),
+      stepper(ctx, "忙碌阈值", w.busyAt, "次", 1, 2, 30, function (n) { return patch({ watch: { busyAt: n } }); }, "原生：一轮累计；兼容：正在执行的工具数达到此值"),
+      stepper(ctx, "过载阈值", w.crazyAt, "次", 1, 3, 60, function (n) { return patch({ watch: { crazyAt: n } }); }, "原生：一轮累计；兼容：正在执行的工具数达到此值"),
       switchRow(ctx, "回复完成时庆祝", "一轮回复结束后，Clawd 开心一下", w.celebrate !== false, function (v) { return patch({ watch: { celebrate: v } }); }),
       switchRow(ctx, "空闲小动作", "空闲时随机做些小事；更多动作可在小档案中解锁", id.variety !== false, function (v) { return patch({ idle: { variety: v } }); }),
       stepper(ctx, "小动作间隔", id.gapSec, "秒", 5, 10, 300, function (n) { return patch({ idle: { gapSec: n } }); }, "实际间隔会随机浮动"),
