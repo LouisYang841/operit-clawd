@@ -1468,9 +1468,18 @@ async function buildArchive() {
 // ==================== 交互 ====================
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
+// 当前皮肤的显示名：导入的 petpack 用 name/displayName，内置鲸鱼用 pet.json 的 displayName，
+// 都没有（旧像素皮肤）才退回 'Clawd'。名字可能很长，标题限 24 字。
+function petName() {
+  const m = activePackMeta;
+  const n = String((m && m.name) || '').trim();
+  return n ? n.slice(0, 24) : 'Clawd';
+}
+
 function openInput() {
   stopSpeech();
-  bubbleCall('input', { title: busy ? 'Clawd 还在想上一句…' : '跟 Clawd 说点什么', draft: draft });
+  const who = petName();
+  bubbleCall('input', { title: busy ? who + ' 还在想上一句…' : '跟 ' + who + ' 说点什么', draft: draft });
   try { Host.callStatic('setInputMode', ctx, true); } catch (e) { hostError = 'setInputMode: ' + e; }
 }
 
