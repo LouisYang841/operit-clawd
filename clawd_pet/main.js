@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.6'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.7'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -102,7 +102,7 @@ function normalizePetPack(info, id, actionMap) {
     states=p.states; reactions=obj(p.reactions)?p.reactions:{}; roam=obj(p.roam)?p.roam.anim:null;
     if(!Array.isArray(states.idle)||!states.idle.length||!own(tracks,states.idle[0]))fail('idle animation missing');
     if(obj(p.hitBoxes)&&p.hitBoxes.default)body=box(p.hitBoxes.default,W,H);
-    if(p.tiers||p.bonus||p.timings||p.idlePool)warnings.push('DSH tiers/bonus/timings/idlePool use ClawdPet scheduling instead');
+    // DSH pack motion metadata is normalized below; never use arbitrary manifest keys as JS commands.
   } else if(info.format==='codex'){
     const ver=p.spriteVersionNumber===undefined?1:p.spriteVersionNumber;
     if(ver!==1&&ver!==2)fail('unsupported Codex version');
@@ -128,6 +128,7 @@ function normalizePetPack(info, id, actionMap) {
     if(ver===2)warnings.push('V2 look-direction rows not used');
   } else fail('unknown format');
   if(W/H>8||H/W>8)fail('canvas aspect ratio exceeds 8:1');
+  Object.keys(tracks).forEach(name=>{tracks[name]={...tracks[name],animation:name};});
   const get = name => own(tracks,name)?tracks[name]:null;
   const state = name => (Array.isArray(states[name])?states[name]:[]).map(get).filter(Boolean);
   const idle=state('idle');if(!idle.length)fail('idle missing');
@@ -144,6 +145,51 @@ function normalizePetPack(info, id, actionMap) {
     if(!a.length)a=state(names[base]|| (base==='mini_typing'?'working':base==='mini_peek'?'thinking':'idle'));
     if(!a.length&&names[base]==='juggling')a=state('working');
     out[key]=a.length?a:idle;
+  }
+  // Direct DSH semantic mapping. The legacy alias table is only for manual
+  // Clawd reactions, never for interpreting an Agent event.
+  let motion=null;
+  if(info.format==='dsh'){
+    const aliases={idle:'idle',think:'thinking',typing:'working',happy:'attention',error:'error',
+      notify:'notification',sweeping:'sweeping',carrying:'carrying',juggling:'juggling',
+      sleep:'sleeping',wake:'waking',mini_idle:'idle',mini_sleep:'sleeping',mini_typing:'working',
+      mini_peek:'thinking',mini_happy:'attention',mini_alert:'notification'};
+    const stateAnims={};
+    Object.keys(states).forEach(k=>{
+      const a=state(k);if(a.length)stateAnims[k]=a[0].animation;
+    });
+    Object.keys(aliases).forEach(k=>{
+      const a=state(aliases[k]);
+      if(a.length){out[k]=[a[0]];if(own(actionMap,'edge_'+k))out['edge_'+k]=out[k];}
+    });
+    const duration=v=>int(v,1,600000)?v:null;
+    const times=(o,keys)=>{const m={};if(obj(o))keys.forEach(k=>{const n=duration(o[k]);if(n!==null)m[k]=n;});return m;};
+    const t=obj(p.timings)?p.timings:{}, keys=['idle','thinking','working','attention','error','notification','sweeping','carrying','juggling','sleeping','waking'];
+    const tiers={working:[],juggling:[]};
+    for(const k of Object.keys(tiers)){
+      const src=obj(p.tiers)&&Array.isArray(p.tiers[k])?p.tiers[k]:[];
+      src.slice(0,32).forEach((v,i)=>{
+        if(!obj(v)||!int(v.min,1,1000)||!get(v.anim))return;
+        const alias='pack_'+k+'_tier_'+i;out[alias]=[get(v.anim)];
+        tiers[k].push({min:v.min,alias,animation:v.anim});
+      });
+      tiers[k].sort((a,b)=>b.min-a.min);
+    }
+    const ip=obj(p.idlePool)?p.idlePool:{}, every=obj(ip.everyMs)?ip.everyMs:{};
+    const pool=[];
+    (Array.isArray(ip.anims)?ip.anims:[]).slice(0,64).forEach((v,i)=>{
+      if(!obj(v)||!get(v.anim)||!duration(v.ms)||!finite(v.weight)||v.weight<=0||v.weight>10000)return;
+      const alias='pack_idle_'+i;out[alias]=[get(v.anim)];pool.push({alias,animation:v.anim,ms:v.ms,weight:v.weight});
+    });
+    const mean=duration(every.mean)||120000, min=duration(every.min)||45000, max=Math.max(min,duration(every.max)||300000);
+    const bonus=[], att=obj(p.bonus)&&obj(p.bonus.attention)?p.bonus.attention:{};
+    (Array.isArray(att.anims)?att.anims:[]).slice(0,16).forEach((n,i)=>{
+      if(!get(n))return;const alias='pack_attention_bonus_'+i;out[alias]=[get(n)];
+      bonus.push({alias,animation:n,ms:get(n).ms.reduce((a,b)=>a+b,0)});
+    });
+    motion={stateAnims,tiers,minDisplay:times(t.minDisplay,keys),autoReturn:times(t.autoReturn,keys),
+      wakeMs:duration(t.wakeMs)||1500,idlePool:{anims:pool,everyMs:{mean,min,max}},
+      attentionBonus:{anims:bonus,chance:finite(att.chance)?Math.max(0,Math.min(1,att.chance)):0}};
   }
   const [x,y,w,h]=body; const hit=[x/W,y/H,(x+w)/W,(y+h)/H];
   if(!p.author||!p.license||!p.source)warnings.push('Attribution metadata incomplete; do not infer redistribution rights');
@@ -162,7 +208,7 @@ function normalizePetPack(info, id, actionMap) {
   };
   takeLines('poke');takeLines('rapid');
   takeStr('chatTitle',40);takeStr('self',20);takeStr('emoji',4);
-  return {canvas:{width:W,height:H,hitFree:hit,hitEdge:hit,anchorTop:y/H,anchorBottom:(y+h)/H,miniHide:0.15,smooth,renderScale},spr:out,meta:{id:String(p.id||''),name:String(p.name||p.displayName||p.id||id),author:p.author||'',license:p.license||'',source:p.source||'',format:info.format,speech:speech,warnings}};
+  return {canvas:{width:W,height:H,hitFree:hit,hitEdge:hit,anchorTop:y/H,anchorBottom:(y+h)/H,miniHide:0.15,smooth,renderScale},spr:out,meta:{id:String(p.id||''),name:String(p.name||p.displayName||p.id||id),author:p.author||'',license:p.license||'',source:p.source||'',format:info.format,speech:speech,motion:motion,warnings}};
 }
 
 // Installed packages are separate from shipped sprites and survive plugin updates.
@@ -520,10 +566,15 @@ function setWork(name) {
   pushWork(v);
 }
 let pendingWork=null,pendingTimer=null;
+function packMotion() { return activePackMeta && activePackMeta.motion || null; }
+function workDwell(name) {
+  const m=packMotion(), state=name==='think'?'thinking':name==='juggling'||/^pack_juggling_/.test(name||'')?'juggling':name==='sweeping'?'sweeping':'working';
+  return m && m.minDisplay[state] || ((settings.watch&&settings.watch.minDwellMs)|0)||1500;
+}
 function setWorkSoft(name) {
   const v=name||null;
   if (!v || v===curWork) { setWork(v); return; }
-  const dwell=(settings.watch&&settings.watch.minDwellMs)|0||1500;
+  const dwell=workDwell(curWork);
   if (pendingTimer) clearTimeout(pendingTimer);
   pendingTimer=null; pendingWork=null;
   const left=curWork?dwell-(Date.now()-workSince):0;
@@ -564,6 +615,7 @@ function onChatRuntime(event, source) {
     lastRuntimeAt = Date.now();
     watchInfo.hist = (watchInfo.hist || []).concat([String(p.state) + (p.isActive === false ? '/off' : '')]).slice(-12);
     const W = settings.watch, n = p.currentTurnToolInvocationCount | 0;
+    if (packMotion() && !source) { onDshNativeState(p); return; }
     // 有些情况下不会单独发 completed，而是 isActive=false：当作这一轮结束
     if (p.isActive === false && !/^(completed|idle|error)$/.test(String(p.state || ''))) p = Object.assign({}, p, { state: 'completed' });
     // 进入工具循环后（本轮已调过工具），不再切回「思考」，保持手上的活
@@ -609,143 +661,234 @@ function onChatRuntime(event, source) {
   } catch (e) { lastTickError = 'runtime: ' + e; }
 }
 
-// Compatibility mode: actual tool execution plus clearly labelled message-based estimates.
-// No chatId in the legacy tool payload: never assign such tools to a bound conversation.
-let toolLifecycleHookStatus = 'not_registered';
-let fallbackWatch = { turns: Object.create(null), active: [], seenUsers: [], timer: null, seq: 0 };
-function fallbackEnabled() {
-  return !!settings && !!settings.watch && settings.watch.enabled !== false && watchInfo.nativeEvents === 0;
-}
-function fallbackScope(chatId) {
-  return settings.watch.scope === 'all' || (!!chatId && !!settings.chat && chatId === settings.chat.chatId);
-}
-function fallbackActiveCount() { return fallbackWatch.active.length; }
-function cancelFallbackTimer() {
-  if (fallbackWatch.timer) clearTimeout(fallbackWatch.timer);
-  fallbackWatch.timer = null;
-  fallbackWatch.seq++;
-}
-function resetFallbackWatch() {
-  cancelFallbackTimer();
-  fallbackWatch.turns = Object.create(null);
-  fallbackWatch.active = [];
-  watchInfo.activeTools = 0;
-}
-function fallbackState(source, state, chatId, tool) {
-  watchInfo.fallbackEvents++;
-  watchInfo.activeTools = fallbackActiveCount();
-  onChatRuntime({eventPayload:{state:state,chatId:chatId||'',toolName:tool||'',
-    currentTurnToolInvocationCount:fallbackActiveCount()}},source);
-}
-function fallbackSchedule(ms, fn) {
-  cancelFallbackTimer();
-  const seq = fallbackWatch.seq;
-  fallbackWatch.timer = setTimeout(function () {
-    fallbackWatch.timer = null;
-    if (fallbackEnabled() && fallbackWatch.seq === seq) fn();
-  },ms);
-}
-function fallbackRefresh() {
-  cancelFallbackTimer();
-  if (!fallbackEnabled()) return;
-  const active = fallbackWatch.active;
-  watchInfo.activeTools = active.length;
-  if (active.length) {
-    const t = active[active.length-1];
-    fallbackState('tool_lifecycle','executing_tool',t.chatId,t.tool);
-    return;
+// Agent semantics and pack playback are separate. DSH tiers use known live
+// conversations, never tool count; the fallback has no reliable subagent signal.
+let agentAttentionUntil=0;
+function agentAttention() {
+  if (!hostReady || busy || settings.watch.celebrate===false) return;
+  const m=packMotion();
+  let anim='happy', ms=m&&(m.autoReturn.attention||m.minDisplay.attention)||2200;
+  const b=m&&m.attentionBonus;
+  if(b&&b.anims.length&&Math.random()<b.chance){
+    const v=b.anims[Math.floor(Math.random()*b.anims.length)];anim=v.alias;ms=Math.max(ms,v.ms);
   }
-  const now = Date.now();
-  const ids = Object.keys(fallbackWatch.turns).filter(id => fallbackScope(id));
-  // A persisted assistant message may be intermediate. Require a quiet interval
-  // and cancel this candidate if a new tool starts. Never call a timeout a success.
-  if (ids.length && ids.every(id => fallbackWatch.turns[id].candidateAt > 0)) {
-    const newest = Math.max.apply(null,ids.map(id => fallbackWatch.turns[id].candidateAt));
-    const delay = Math.max(0,3000-(now-newest),((settings.watch.minDwellMs|0)||1500)-(now-workSince));
-    fallbackSchedule(delay,function () {
-      const last = ids[ids.length-1];
-      if (!fallbackActiveCount() && ids.every(id => fallbackWatch.turns[id] && fallbackWatch.turns[id].candidateAt > 0)) {
-        fallbackState('chat_message','completed',last);
-        resetFallbackWatch();
-      }
-    });
-    return;
+  agentAttentionUntil=Date.now()+ms;
+  petPlay(anim,ms);
+}
+function agentTierWorking(n) {
+  const m=packMotion(), tiers=m&&m.tiers.working||[];
+  const t=tiers.find(v=>n>=v.min);
+  // The first tier and basic working action are equivalent in standard packs.
+  return t?t.alias:'typing';
+}
+function onDshNativeState(p) {
+  const s=String(p.state||'');
+  if(s==='processing'||s==='connecting'||s==='processing_tool_result') setWorkSoft('think');
+  else if(s==='receiving'||s==='executing_tool'||s==='tool_progress'||s==='executing_plan'){
+    const n=Number(p.activeConversationCount)||1;
+    const name=agentTierWorking(n);
+    if(curWork==='think')setWork(name);else setWorkSoft(name);
+  }else if(s==='summarizing')setWork('sweeping');
+  else if(s==='error'){
+    setWork(null);const m=packMotion();petPlay('error',m.autoReturn.error||m.minDisplay.error||3200);
+  }else if(s==='completed'||s==='idle'||p.isActive===false){
+    const other=Array.isArray(p.activeChatIds)&&p.activeChatIds.some(id=>id!==p.chatId);
+    if(other&&settings.watch.scope==='all')return;
+    const was=curWork;setWork(null);
+    if(s==='completed'&&was)agentAttention();
+    if(pendingLink&&!agentAttentionUntil)flushLink();
   }
-  if (ids.length) {
-    // A user message was actually observed; tools have finished but the turn has
-    // not been observed to finish. Keep thinking until a candidate or watchdog.
-    fallbackState('chat_message','processing',ids[ids.length-1]);
-    return;
-  }
-  // No observed user turn: keep the last visible action briefly across tool gaps.
-  // Do not invent a completion or claim to know what an unidentified chat is doing.
-  fallbackSchedule(Math.max(4000,((settings.watch.minDwellMs|0)||1500)-(now-workSince)),function () {
-    if (!fallbackActiveCount()) {
-      setWork(null);
-      resetFallbackWatch();
-      if (pendingLink) flushLink();
+}
+
+// Independent compatibility reducer. Message completion is a candidate, not a
+// guarantee of an entire agent turn. Time never manufactures a success signal.
+let toolLifecycleHookStatus='not_registered';
+let fallbackWatch={turns:Object.create(null),active:[],seenUsers:[],seenDone:[],reaped:[],done:0,lastSweep:0};
+function fallbackEnabled(){
+  return !!settings&&!!settings.watch&&settings.watch.enabled!==false&&watchInfo.nativeEvents===0;
+}
+function fallbackScope(chatId){
+  return settings.watch.scope==='all'||(!!chatId&&!!settings.chat&&chatId===settings.chat.chatId);
+}
+function fallbackActiveCount(){return fallbackWatch.active.length;}
+function traceWatch(event,reason,p){
+  const v=p||{};
+  watchInfo.recentEvents=(watchInfo.recentEvents||[]).concat([{at:Date.now(),event:String(event).slice(0,64),
+    reason:String(reason).slice(0,80),chatId:String(v.chatId||'').slice(0,128),tool:String(v.toolName||v.tool||'').slice(0,128),
+    work:curWork,activeTools:fallbackActiveCount(),openTurns:Object.keys(fallbackWatch.turns).length}]).slice(-100);
+}
+function resetFallbackWatch(){
+  fallbackWatch.turns=Object.create(null);fallbackWatch.active=[];fallbackWatch.reaped=[];
+  fallbackWatch.done=0;watchInfo.activeTools=0;watchInfo.openTurns=0;
+}
+function openFallbackTurns(){return Object.keys(fallbackWatch.turns).filter(id=>fallbackScope(id));}
+function recordFallback(source,state,p){
+  watchInfo.events++;watchInfo.fallbackEvents++;
+  watchInfo.last={at:Date.now(),source,chatId:String(p.chatId||''),state,tool:String(p.toolName||''),n:fallbackActiveCount()};
+  watchInfo.hist=(watchInfo.hist||[]).concat([state]).slice(-12);
+  lastRuntimeAt=Date.now();
+}
+function selectFallbackWork(name){
+  // Working outranks thinking; when dropping back, respect the pack's minimum
+  // display time. Never restart the current animation just because tick runs.
+  if(pendingWork===name || (curWork===name&&!pendingWork))return;
+  if(name==='typing'&&curWork==='think')setWork(name);else setWorkSoft(name);
+}
+function fallbackRefresh(){
+  if(!fallbackEnabled()||busy)return;
+  const now=Date.now(), active=fallbackWatch.active, ids=openFallbackTurns();
+  watchInfo.activeTools=active.length;watchInfo.openTurns=ids.length;
+  if(active.length){selectFallbackWork('typing');return;}
+  // 1.5 s is DSH's finish debounce AFTER a completion candidate, not a timer
+  // for guessing success. A subsequent start cancels an intermediate candidate.
+  for(const id of ids){
+    const t=fallbackWatch.turns[id];
+    if(t.candidateAt && now>=Math.max(t.candidateAt,t.lastToolEnd||0)+1500 &&
+       (!curWork||now-workSince>=workDwell(curWork))){
+      delete fallbackWatch.turns[id];fallbackWatch.done++;
+      watchInfo.completedTurns=(watchInfo.completedTurns||0)+1;
+      recordFallback('chat_message','completed',{chatId:id});traceWatch('completion','message_candidate_confirmed',{chatId:id});
     }
-  });
+  }
+  const remaining=openFallbackTurns();watchInfo.openTurns=remaining.length;
+  if(remaining.length){selectFallbackWork('think');return;}
+  if(fallbackWatch.done){
+    fallbackWatch.done=0;setWork(null);agentAttention();
+    if(pendingLink&&!agentAttentionUntil)flushLink();
+  }
 }
-function onFallbackChatMessage(event) {
-  if (!fallbackEnabled()) return;
-  const p = (event && (event.eventPayload || event.payload)) || {};
-  const name = String(event && (event.eventName || event.event) || '');
-  if (name !== 'message_persisted' || !p.chatId || !fallbackScope(p.chatId)) return;
-  const id=String(p.chatId), sender=String(p.sender||'').toLowerCase();
-  if (sender === 'user') {
-    const key=id+':'+String(p.timestamp||'');
-    if (fallbackWatch.seenUsers.indexOf(key)>=0) return;
-    fallbackWatch.seenUsers.push(key);
-    if (fallbackWatch.seenUsers.length>32) fallbackWatch.seenUsers.shift();
-    fallbackWatch.turns[id]={startedAt:Date.now(), userTimestamp:Number(p.timestamp)||0,candidateAt:0};
-    lastRuntimeAt=Date.now();
+function rememberKey(list,key){if(list.indexOf(key)>=0)return false;list.push(key);if(list.length>128)list.shift();return true;}
+function onFallbackChatMessage(event){
+  if(!fallbackEnabled()||busy)return;
+  const p=(event&&(event.eventPayload||event.payload))||{};
+  const name=String(event&&(event.eventName||event.event)||'');
+  if(name!=='message_persisted'||!p.chatId||!fallbackScope(p.chatId))return;
+  const id=String(p.chatId),sender=String(p.sender||'').toLowerCase(),ts=Number(p.timestamp)||0;
+  if(sender==='user'){
+    if(ts&&!rememberKey(fallbackWatch.seenUsers,id+':'+ts))return;
+    const prior=fallbackWatch.turns[id];
+    if(prior&&ts&&prior.userTimestamp>=ts)return;
+    fallbackWatch.turns[id]={userTimestamp:ts,startedAt:Date.now(),lastAt:Date.now(),candidateAt:0,lastToolEnd:0};
+    agentAttentionUntil=0;recordFallback('chat_message','processing',p);traceWatch(name,'user_turn_opened',p);
     fallbackRefresh();
-  } else if ((sender==='ai'||sender==='assistant') && Number(p.completedAt)>0 && fallbackWatch.turns[id]) {
-    const turn=fallbackWatch.turns[id];
-    if (turn.userTimestamp && Number(p.timestamp)>0 && Number(p.timestamp)<turn.userTimestamp) return;
-    // Ignore messages during active work: the API cannot tell final vs intermediate.
-    if (fallbackActiveCount()) return;
-    turn.candidateAt=Date.now();
-    lastRuntimeAt=Date.now();
+  }else if((sender==='ai'||sender==='assistant')&&Number(p.completedAt)>0){
+    const t=fallbackWatch.turns[id];
+    if(!t){traceWatch(name,'no_open_turn',p);return;}
+    if(t.userTimestamp&&ts&&ts<t.userTimestamp){traceWatch(name,'older_than_user_turn',p);return;}
+    const key=id+':'+(ts||Number(p.completedAt));
+    if(!rememberKey(fallbackWatch.seenDone,key)){traceWatch(name,'duplicate_completion',p);return;}
+    t.candidateAt=Date.now();t.lastAt=t.candidateAt;
+    watchInfo.completionCandidates=(watchInfo.completionCandidates||0)+1;
+    recordFallback('chat_message','completion_candidate',p);
+    traceWatch(name,fallbackActiveCount()?'retained_while_tools_active':'completion_candidate',p);
     fallbackRefresh();
   }
 }
-function onToolLifecycleHook(event) {
-  const name = String(event && (event.eventName || event.event) || '');
-  if (name === 'tool_call_intercept') return {action:'allow'};
-  try {
-    if (!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name)) return {ok:true};
+function isSelfTool(p){
+  const ownName=v=>/^(?:clawd(?:[._:/-]|$)|clawd_pet(?:[._:/-]|$))/i.test(String(v||'').trim());
+  if(ownName(p.toolName))return true;
+  // Inspect only known routing fields; never log parameters or message bodies.
+  if(String(p.toolName||'').toLowerCase()==='package_proxy'){
+    const a=p.parameters||{};
+    return ['package','packageName','package_name','packageId','package_id','tool','toolName','tool_name','name'].some(k=>ownName(a[k]));
+  }
+  return false;
+}
+function matchingTool(p,terminal){
+  const name=String(p.toolName||''), id=String(p.chatId||''), inv=String(p.invocationId||p.callId||'');
+  const a=fallbackWatch.active;
+  if(inv){const i=a.findIndex(t=>t.inv===inv);if(i>=0)return i;}
+  let candidates=a.map((t,i)=>({t,i})).filter(x=>x.t.tool===name&&(!id||!x.t.chatId||x.t.chatId===id));
+  if(!candidates.length)return -1;
+  if(terminal){const hit=candidates.find(x=>!x.t.terminalAt);return hit?hit.i:-1;}
+  const hit=candidates.find(x=>x.t.terminalAt);
+  return hit?hit.i:candidates[0].i;
+}
+function touchToolTurns(tool,now,ended){
+  for(const id of tool.turnIds){
+    const t=fallbackWatch.turns[id];if(!t)continue;
+    t.lastAt=now;if(ended)t.lastToolEnd=now;
+  }
+}
+function onToolLifecycleHook(event){
+  const name=String(event&&(event.eventName||event.event)||'');
+  // Observation only: null is the documented no-decision value. Do not run
+  // initialization, UI calls or async work in the synchronous interception path.
+  if(name==='tool_call_intercept')return null;
+  try{
+    if(!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name))return null;
     watchInfo.toolEvents++;
-    const p = (event && (event.eventPayload || event.payload)) || {};
-    const tool = String(p.toolName || ''), chatId = String(p.chatId || '');
-    watchInfo.lastTool = { at:Date.now(), event:name, tool:tool, chatId:chatId };
-    if (!fallbackEnabled() || !tool || /^(?:clawd(?:[._:/-]|$)|clawd_pet(?:[._:/-]|$))/i.test(tool)) return {ok:true};
-    if (!fallbackScope(chatId)) { watchInfo.unscopedTools++; return {ok:true}; }
-    const active=fallbackWatch.active;
-    if (name === 'tool_execution_started') {
-      // A new tool invalidates any tentative completion in its chat; unknown
-      // chatId invalidates all candidates conservatively.
-      Object.keys(fallbackWatch.turns).forEach(id => {
-        if (!chatId || id===chatId) fallbackWatch.turns[id].candidateAt=0;
-      });
-      active.push({tool:tool,chatId:chatId,at:Date.now()});
-      lastRuntimeAt=Date.now();
-      fallbackRefresh();
-    } else {
-      const i=active.findIndex(t=>t.tool===tool && t.chatId===chatId);
-      if (i<0) return {ok:true};
-      lastRuntimeAt=Date.now();
-      if (name==='tool_execution_error' || (name==='tool_execution_result' && p.success===false)) {
-        // A failed tool is not a failed agent turn. Record it, don't flash a false terminal state.
-        watchInfo.lastToolFailure={at:Date.now(),tool:tool,chatId:chatId};
-      } else if (name==='tool_execution_finished') {
-        active.splice(i,1);
-        fallbackRefresh();
+    const p=(event&&(event.eventPayload||event.payload))||{}, tool=String(p.toolName||''), chatId=String(p.chatId||'');
+    watchInfo.lastTool={at:Date.now(),event:name,tool,chatId};
+    if(!fallbackEnabled()||busy||!tool){traceWatch(name,'disabled_or_self_chat',p);return null;}
+    if(isSelfTool(p)){watchInfo.selfTools=(watchInfo.selfTools||0)+1;traceWatch(name,'plugin_self_tool',p);return null;}
+    const now=Date.now();
+    if(name==='tool_execution_started'){
+      if(!fallbackScope(chatId)){watchInfo.unscopedTools++;traceWatch(name,'out_of_scope',p);return null;}
+      const ids=openFallbackTurns().filter(id=>!chatId||id===chatId);
+      if(!ids.length){watchInfo.noTurnTools=(watchInfo.noTurnTools||0)+1;traceWatch(name,'no_open_turn',p);return null;}
+      const inv=String(p.invocationId||p.callId||'');
+      if(inv&&fallbackWatch.active.some(t=>t.inv===inv)){traceWatch(name,'duplicate_invocation',p);return null;}
+      ids.forEach(id=>{const t=fallbackWatch.turns[id];t.candidateAt=0;t.lastAt=now;});
+      fallbackWatch.active.push({tool,chatId,inv,turnIds:ids,at:now,terminalAt:0});
+      if(!chatId)watchInfo.inferredTools=(watchInfo.inferredTools||0)+1;
+      recordFallback('tool_lifecycle','executing_tool',p);traceWatch(name,chatId?'scoped':'inferred_from_open_turn',p);
+    }else{
+      const isFinish=name==='tool_execution_finished';
+      // A late finished after result-only recovery must not consume a newer
+      // same-name invocation. Prefer a matching terminal record when present.
+      const i=matchingTool(p,!isFinish);
+      const hit=i>=0?fallbackWatch.active[i]:null;
+      if(isFinish&&(!hit||!hit.terminalAt)){
+        const j=fallbackWatch.reaped.findIndex(t=>t.tool===tool&&(!chatId||!t.chatId||t.chatId===chatId)&&(!p.invocationId||t.inv===String(p.invocationId)));
+        if(j>=0){fallbackWatch.reaped.splice(j,1);traceWatch(name,'late_finish_after_reap',p);return null;}
       }
+      if(!hit){watchInfo.unmatchedEnds=(watchInfo.unmatchedEnds||0)+1;traceWatch(name,'unmatched_end',p);return null;}
+      if(isFinish){fallbackWatch.active.splice(i,1);touchToolTurns(hit,now,true);}
+      else {
+        hit.terminalAt=now;touchToolTurns(hit,now,true);
+        if(name==='tool_execution_error'||p.success===false)watchInfo.lastToolFailure={at:now,tool,chatId};
+      }
+      recordFallback('tool_lifecycle',isFinish?'tool_finished':'tool_result',p);traceWatch(name,'matched',p);
     }
-  } catch(e) { watchInfo.fallbackError=String(e); }
-  return {ok:true};
+    fallbackRefresh();
+  }catch(e){watchInfo.fallbackError=String(e);}
+  return null;
+}
+function fallbackMaintenance(){
+  if(!fallbackEnabled()||busy)return;
+  const now=Date.now();
+  if(now-fallbackWatch.lastSweep<250)return;
+  fallbackWatch.lastSweep=now;
+  fallbackWatch.reaped=fallbackWatch.reaped.filter(t=>now-t.reapedAt<60000).slice(-128);
+  const old=fallbackWatch.active;
+  fallbackWatch.active=old.filter(t=>{
+    if(t.terminalAt&&now-t.terminalAt>=2000){
+      fallbackWatch.reaped.push({...t,reapedAt:now});
+      watchInfo.resultReaped=(watchInfo.resultReaped||0)+1;touchToolTurns(t,now,true);return false;
+    }
+    if(now-t.at>=600000){
+      watchInfo.staleTools=(watchInfo.staleTools||0)+1;
+      // Missing all terminal signals: release this uncertain turn quietly.
+      t.turnIds.forEach(id=>{if(fallbackWatch.turns[id])delete fallbackWatch.turns[id];});
+      fallbackWatch.done=0;return false;
+    }
+    return true;
+  });
+  const tracked=new Set(fallbackWatch.active.flatMap(t=>t.turnIds));
+  for(const id of openFallbackTurns()){
+    const t=fallbackWatch.turns[id];
+    if(!tracked.has(id)&&!t.candidateAt&&now-t.lastAt>=300000){
+      delete fallbackWatch.turns[id];fallbackWatch.done=0;
+      watchInfo.staleTurns=(watchInfo.staleTurns||0)+1;traceWatch('timeout','unknown_turn_reset',{chatId:id});
+    }
+  }
+  if(old.length!==fallbackWatch.active.length)traceWatch('maintenance','tool_records_reaped',{});
+  const had=watchInfo.openTurns||watchInfo.activeTools;
+  fallbackRefresh();
+  if(had&&!fallbackActiveCount()&&!openFallbackTurns().length&&!fallbackWatch.done&&!agentAttentionUntil&&curWork){
+    setWork(null);if(pendingLink)flushLink();
+  }
 }
 
 // 页面重建后把持续状态补发回去
@@ -905,7 +1048,7 @@ function comboOverReply(segs, seq) {
 }
 function flushLink() {
   if (pendingLinkTimer) { clearTimeout(pendingLinkTimer); pendingLinkTimer = null; }
-  if (curWork) return false; // do not let an intermediate message interrupt active work
+  if (curWork || Date.now()<agentAttentionUntil) return false; // keep active work and completion animation intact
   const r = pendingLink; pendingLink = null;
   if (!r || !hostReady) return false;
   const L = settings.link || {};
@@ -1085,7 +1228,8 @@ function onXmlRender(event) {
 // 兜底：长时间没有状态事件就别一直干活
 function watchdog() {
   // 缺少结束事件时复位；兼容模式的工具/消息事件更稀疏，给长任务更长时间。
-  const timeout = watchInfo.nativeEvents === 0 ? (fallbackActiveCount() ? 600000 : 120000) : 20000;
+  if (watchInfo.nativeEvents===0) { fallbackMaintenance(); return; }
+  const timeout = 20000;
   if (curWork && !busy && Date.now() - lastRuntimeAt > timeout) {
     watchInfo.watchdogAt = Date.now();
     resetFallbackWatch();
@@ -1113,7 +1257,7 @@ async function buildPetHtml() {
   const imgs = {};
   const spr = await buildSpr();
   const I = settings.idle || {};
-  const cfg = { canvasWidth:skinCanvas.width, canvasHeight:skinCanvas.height, smooth:!!skinCanvas.smooth, renderScale:skinCanvas.renderScale||1, importedPack:!!activePackMeta, sleepAfterMs: Math.max(1, settings.pet.sleepAfterMin) * 60000,
+  const cfg = { canvasWidth:skinCanvas.width, canvasHeight:skinCanvas.height, smooth:!!skinCanvas.smooth, renderScale:skinCanvas.renderScale||1, importedPack:!!activePackMeta, packMotion:packMotion(), sleepAfterMs: Math.max(1, settings.pet.sleepAfterMin) * 60000,
                 idleVariety: I.variety !== false, idleGapSec: +I.gapSec || 60, musicIdle: !!I.music, leanDeg: settings.pet.leanDeg == null ? 12 : +settings.pet.leanDeg, leanShift: settings.pet.leanShift == null ? 6 : +settings.pet.leanShift,
                 locked: lockedAnims() };
   const sm = String(settings.pet.startMode || 'mini:right');
@@ -1588,7 +1732,7 @@ function showStatusCard() {
   speech.timer = setTimeout(closeSpeech, 7000);
 }
 function flushCheer() {
-  if (!pendingCheer.length || busy || curWork || speech.current || pendingLink) return;
+  if (!pendingCheer.length || busy || curWork || speech.current || pendingLink || Date.now()<agentAttentionUntil) return;
   if (Date.now() - lastLinkAt < 4000) return;
   const t = pendingCheer.join('\n'); pendingCheer = [];
   sayText(t, { anim: 'double_jump' });
@@ -1769,6 +1913,7 @@ function onTick() {
     try { Host.callStatic('hideBubble', ctx); } catch (e) { }
   }
   watchdog();
+  if(agentAttentionUntil&&Date.now()>=agentAttentionUntil){agentAttentionUntil=0;if(pendingLink&&!curWork)flushLink();}
   checkBattery();
   if (ev.dragEnd) {
     settings.pet.x = ev.dragEnd.x; settings.pet.y = ev.dragEnd.y;
@@ -1839,7 +1984,7 @@ reg('status', async function () {
     hookRegistrationLocal: {runtime:runtimeHookStatus,tool:toolLifecycleHookStatus},
     runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
     toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
-    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'completed AI message plus quiet interval is approximate', busyMetric: watchInfo.nativeEvents ? 'turn_total' : 'concurrent_tools', activeTools:fallbackActiveCount() },
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'binary_working', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:true },
     sprReady: sprSrc ? !sprErr : null, sprSrc: sprSrc, sprErr: sprErr,
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
@@ -2022,7 +2167,7 @@ function onLifecycle() { try { tryBoot(0); } catch (e) { } return { ok: true }; 
 let runtimeHookStatus = 'not_registered';
 function onChatRuntimeHook(event) {
   watchInfo.nativeEvents++;
-  if (watchInfo.nativeEvents === 1) resetFallbackWatch();
+  if (watchInfo.nativeEvents === 1) { resetFallbackWatch(); agentAttentionUntil=0; }
   // 钩子可能在桌宠初始化前就来，先确保启动，但不阻塞
   if (!settings) { try { tryBoot(0); } catch (e) { } return { ok: true }; }
   onChatRuntime(event);

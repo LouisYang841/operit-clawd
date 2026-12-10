@@ -42,7 +42,7 @@ var flashTimer = null, flashing = false, lastActive = Date.now();
 // 分层状态：work（持续工作） > flash（一次性反应） > sleep > idle 变体 > 基础待机
 var work = null;          // 当前「工作」动画名（null = 没在干活）
 var lowBattery = false;
-var idleVariant = null, idleVariantUntil = 0, nextVariantAt = Date.now() + 15000;
+var idleVariant = null, idleVariantUntil = 0, nextVariantAt = Date.now() + (CFG.packMotion ? packIdleDelay() : 15000);
 
 // 懒加载：只在第一次用到时创建 <img>，省内存
 function el(name) {
@@ -127,6 +127,7 @@ function play(name, restart) {
 // 迷你模式下把自由模式的动画映射成 mini 版本
 function miniOf(name) {
   if (mode !== 'mini') return name;
+  if (CFG.packMotion && has(name)) return name;
   if (/^mini_/.test(name)) return name;
   if (SPR['edge_' + name]) return 'edge_' + name;   // 像素皮肤：有专门的贴边版就用它
   if (/^(happy|love|shy|wake|double_jump|celebrate)$/.test(name)) return 'mini_happy';
@@ -150,6 +151,7 @@ function baseState() {
   if (work) return CFG.importedPack && SPR[work] ? work : miniOf(work);
   var idle = Date.now() - lastActive;
   if (idle > CFG.sleepAfterMs) return mode === 'mini' ? 'mini_sleep' : (late() ? 'collapse' : 'sleep');
+  if (CFG.packMotion && idleVariant && Date.now() < idleVariantUntil) return idleVariant;
   if (mode === 'mini') return 'mini_idle';
   if (idleVariant && Date.now() < idleVariantUntil) return idleVariant;
   if (lowBattery && has('low_battery')) return 'low_battery';
@@ -187,11 +189,21 @@ function idlePool() {
 var LOCKED = (CFG.locked || []).slice();
 function unlocked(name) { return LOCKED.indexOf(name) < 0; }
 window.clawdSetLocked = function (arr) { LOCKED = (arr || []).slice(); };
+function packIdleDelay() {
+  var e=CFG.packMotion.idlePool.everyMs;
+  return Math.max(e.min,Math.min(e.max,-Math.log(Math.max(0.000001,1-Math.random()))*e.mean));
+}
 function maybeIdleVariant() {
-  if (CFG.idleVariety === false || work || flashing || mode === 'mini') return;
+  if (CFG.idleVariety === false || work || flashing || (mode === 'mini'&&!CFG.packMotion)) return;
   var now = Date.now();
   if (idleVariant && now >= idleVariantUntil) { idleVariant = null; rest(); }
   if (now < nextVariantAt || now - lastActive > CFG.sleepAfterMs) return;
+  if (CFG.packMotion) {
+    var entries=CFG.packMotion.idlePool.anims.filter(function(v){return has(v.alias);});
+    var total=entries.reduce(function(n,v){return n+v.weight;},0), pick=Math.random()*total;
+    for(var i=0;i<entries.length;i++){pick-=entries[i].weight;if(pick<=0){idleVariant=entries[i].alias;idleVariantUntil=now+entries[i].ms;rest();break;}}
+    nextVariantAt=now+packIdleDelay();return;
+  }
   var pool = idlePool();
   if (pool.length) {
     idleVariant = pool[Math.floor(Math.random() * pool.length)];
@@ -206,6 +218,7 @@ function touchActive() {
   var wasAsleep = Date.now() - lastActive > CFG.sleepAfterMs;
   lastActive = Date.now();
   idleVariant = null;
+  if(CFG.packMotion)nextVariantAt=lastActive+packIdleDelay();
   return wasAsleep;
 }
 
@@ -224,7 +237,7 @@ window.clawd = function (e) {
     case 'release':   w.className = mode === 'mini' ? 'mini' : ''; break;
     case 'drag':      clearTimeout(flashTimer); flashing = false; setMode('free'); play('drag', true); break;
     case 'poke':
-      if (wasAsleep && !work) { flash(mode === 'mini' ? 'mini_peek' : 'wake', 2600); break; }
+      if (wasAsleep && !work) { flash(CFG.packMotion ? 'wake' : mode === 'mini' ? 'mini_peek' : 'wake', CFG.packMotion ? CFG.packMotion.wakeMs : 2600); break; }
       var huh = Math.random() < 0.18;   // 偶尔：被戳了一脸问号
       if (mode === 'mini') {
         wobble();
@@ -288,7 +301,7 @@ window.clawdSet = function (o) {
 };
 window.clawdRest = function () { clearTimeout(flashTimer); flashing = false; rest(); };
 window.clawdInit = function (m, s) { setMode(m, s); rest(); };
-window.clawdState = function () { return JSON.stringify({ cur: cur, work: work, expected: work ? baseState() : null, mode: mode, flashing: flashing, lowBattery: lowBattery, idleVariant: idleVariant, renderStatus: SPR[cur] ? sp.drawStatus : 'image', frame: SPR[cur] ? sp.f : null, lastDrawAt: sp.lastDrawAt }); };
+window.clawdState = function () { return JSON.stringify({ cur: cur, work: work, expected: work ? baseState() : null, mode: mode, flashing: flashing, lowBattery: lowBattery, idleVariant: idleVariant, animation: SPR[cur]&&sp.v ? sp.v.animation||cur : cur, renderStatus: SPR[cur] ? sp.drawStatus : 'image', frame: SPR[cur] ? sp.f : null, lastDrawAt: sp.lastDrawAt }); };
 
 setInterval(function () { maybeIdleVariant(); rest(); }, 3000);
 
