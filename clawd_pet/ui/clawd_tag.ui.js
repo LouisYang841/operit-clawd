@@ -20,6 +20,8 @@ function Screen(ctx) {
   var anim = ctx.useState("_anim", "")[0];
   var animRaw = ctx.useState("_animRaw", "")[0];
   var text = ctx.useState("_text", "")[0];
+  var petEmoji = ctx.useState("_emoji", "😋")[0];
+  var petName = ctx.useState("_name", "")[0];
   var st = ctx.useState("sent", 0), sent = st[0], setSent = st[1];
 
   var label = anim ? (ANIM_ZH[anim] || anim) : (animRaw ? "不认识的动作：" + animRaw : "");
@@ -39,7 +41,7 @@ function Screen(ctx) {
 
   var right = [];
   if (text) right.push(UI.Text({ text: text, fontSize: 14, color: textColor }));
-  var meta = "🦀 Clawd" + (label ? " · " + label : "");
+  var meta = petEmoji + " " + (petName || "Clawd") + (label ? " · " + label : "");
   var hint = sent === 1 ? "  ·  发送中…" : sent === 2 ? "  ·  已重播" : sent === 3 ? "  ·  桌宠没响应" : "  ·  点我重播";
   right.push(UI.Text({ text: meta + hint, fontSize: 11, color: subColor }));
 

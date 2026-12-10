@@ -1,0 +1,6 @@
+{
+  "_comment": "内置默认宠物（pinned whale）的发言设定。会被 tools/bundle-whale.py 合并进 BUILTIN_WHALE.manifest.speech，运行时由 normalizePetPack 校验。字段：poke / rapid 台词数组，chatTitle 新建对话标题，self 自称，emoji 标记前缀。留空则用插件默认值（😋）。",
+  "poke": ["呀！", "我在", "嗯？戳我干嘛", "水流乱啦", "再戳要沉下去了…"],
+  "rapid": ["别戳了别戳了！", "头晕…", "我要潜下去了"],
+  "self": "Whale Girl"
+}

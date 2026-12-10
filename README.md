@@ -61,6 +61,34 @@ DSH Go 则使用 `pack.json` 和清单中 `animations.*.sheet` 引用的所有 P
 | Codex V2 | `pet.json`，spriteVersionNumber=2，标准 8 列 × 11 行、192×208 每帧（1536×2288 图集）；不支持自定义 grid |
 | ClawdPet 原生 | 如要改原版备用皮肤，替换 `clawd_pet/sprites/` 中的横排 PNG 和 `sprites.json`，保持原动作名及统一帧大小；非 32×32 时在 `sprites.json` 中增加 `_canvas` 的 width、height，运行 `python3 tools/inline-sprites.py` 同步内联素材 |
 
+#### 发言设定（可选）
+
+宠物包可以自带台词，不必改插件代码。在清单（`pet.json` / `pack.json`）里加一个顶层 `speech` 对象：
+
+```json
+{
+  "id": "dsh-whale-girl",
+  "displayName": "Whale Girl",
+  "speech": {
+    "poke": ["呀！", "戳我干嘛"],
+    "rapid": ["别戳了别戳了！"],
+    "chatTitle": "🫧 Whale Girl",
+    "self": "小鲸鱼",
+    "emoji": "🫧"
+  }
+}
+```
+
+| 字段 | 作用 | 上限 |
+|---|---|---|
+| `poke` | 轻戳时的台词（随机抽一条，按台词情绪换动作） | 20 条 × 80 字 |
+| `rapid` | 连戳时的台词 | 20 条 × 80 字 |
+| `chatTitle` | 自动新建对话的标题 | 40 字 |
+| `self` | 自我介绍用（写进给 AI 的 `<clawd>` 标签说明） | 20 字 |
+| `emoji` | 对话里标签卡片、输入菜单的前缀 emoji | 4 字符 |
+
+取值优先级：**用户在设置里改过 > 宠物包 `speech` > 插件默认值**（默认台词与 `😋` 前缀）。字段缺失、类型不对或超限时忽略该字段，并在 `clawd_status.petPack.meta.warnings` 记一条，不会导致导入失败。内置默认宠物的台词在仓库根的 `default-pet-speech.json`（`default-pet/speech.json` 优先）。
+
 3. 创建 `attribution.json`，填写真实作者、许可和来源（以下仅为占位示例）：
 
 ```json

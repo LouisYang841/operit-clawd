@@ -36,7 +36,7 @@
       "parameters": [
         { "name": "chatId", "type": "string", "description": "要绑定的对话 ID", "required": false },
         { "name": "create", "type": "boolean", "description": "true = 新建一个对话并绑定", "required": false },
-        { "name": "title", "type": "string", "description": "新建时的标题，默认「🦀 Clawd」", "required": false }
+        { "name": "title", "type": "string", "description": "新建时的标题，默认取宠物包里的设置或「😋 Clawd」", "required": false }
       ] },
     { "name": "clawd_archive", "description": { "zh": "读取 Clawd 养成档案：亲密度等级、今天/累计互动次数、已解锁动作与下一个解锁条件；同时生成像素风档案页文件", "en": "Read Clawd growth archive" }, "parameters": [] },
     { "name": "clawd_test_filter",

@@ -202,13 +202,13 @@ function Screen(ctx) {
         }
       }
       pickKids.push(ctx.UI.Row({ fillMaxWidth: true, verticalAlignment: "center", spacing: 6 }, [
-        ctx.UI.TextField({ value: newTitle, onValueChange: setNewTitle, singleLine: true, placeholder: "新对话标题（默认 🦀 Clawd）", weight: 1 }),
+        ctx.UI.TextField({ value: newTitle, onValueChange: setNewTitle, singleLine: true, placeholder: "新对话标题（留空用默认）", weight: 1 }),
         btn(ctx, "新建", "add", createBind)
       ]));
       pickKids.push(btn(ctx, "收起", "expand_less", function () { setShowPick(false); }));
     }
     kids.push(card(ctx, "绑定对话", [
-      ctx.UI.Text({ text: ch.chatId ? "当前：" + s(ch.chatTitle) : "尚未绑定，首次发消息时将自动新建「" + s(ch.chatTitle || "🦀 Clawd") + "」",
+      ctx.UI.Text({ text: ch.chatId ? "当前：" + s(ch.chatTitle) : "尚未绑定，首次发消息时将自动新建「" + s(ch.chatTitle || "默认标题") + "」",
         style: "bodyMedium", color: C.text }),
       ch.chatId ? hint(ctx, "ID " + s(ch.chatId)) : ctx.UI.Spacer({ height: 0 }),
       btn(ctx, showPick ? "刷新列表" : "选择或新建对话", "forum", loadChats),
@@ -263,7 +263,7 @@ function Screen(ctx) {
         function (v) { return patch({ link: { tag: v } }); }),
       tagOn ? switchRow(ctx, "显示标签内文字", "关闭后只做动作，不弹出气泡", lk.tagSay !== false,
         function (v) { return patch({ link: { tagSay: v } }); }) : ctx.UI.Spacer({ height: 0 }),
-      tagOn ? switchRow(ctx, "向 AI 说明标签用法", "与输入菜单中的「🦀 Clawd 标签」开关同步", lk.tagPrompt !== false,
+      tagOn ? switchRow(ctx, "向 AI 说明标签用法", "与输入菜单里的标签开关同步", lk.tagPrompt !== false,
         function (v) { return patch({ link: { tagPrompt: v } }); }) : ctx.UI.Spacer({ height: 0 }),
       (tagOn && lk.tagPrompt !== false) ? switchRow(ctx, "保存说明到聊天记录",
         lk.promptMode === "system" ? "当前：每次请求时临时加入系统提示词，不保存" : "当前：作为附件随消息保存，每个对话仅添加一次，有利于缓存命中",

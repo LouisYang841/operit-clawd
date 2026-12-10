@@ -146,7 +146,22 @@ function normalizePetPack(info, id, actionMap) {
   }
   const [x,y,w,h]=body; const hit=[x/W,y/H,(x+w)/W,(y+h)/H];
   if(!p.author||!p.license||!p.source)warnings.push('Attribution metadata incomplete; do not infer redistribution rights');
-  return {canvas:{width:W,height:H,hitFree:hit,hitEdge:hit,anchorTop:y/H,anchorBottom:(y+h)/H,miniHide:0.15,smooth,renderScale},spr:out,meta:{id:String(p.id||''),name:String(p.name||p.displayName||p.id||id),author:p.author||'',license:p.license||'',source:p.source||'',format:info.format,warnings}};
+  // 嗂台台词 / 对话标题 / 自称 / 标记 emoji：包里写了就用，没写或不合规就退回插件默认值
+  const sp=obj(p.speech)?p.speech:{}, speech={};
+  const clip=(v,n)=>{const a=Array.from(v);return a.length>n?a.slice(0,n).join(''):v;};
+  const takeLines=key=>{
+    if(!own(sp,key))return;
+    const arr=Array.isArray(sp[key])?sp[key].filter(x=>typeof x==='string'&&x.trim()).map(x=>clip(x.trim(),80)).slice(0,20):[];
+    if(arr.length)speech[key]=arr; else warnings.push('speech.'+key+' ignored');
+  };
+  const takeStr=(key,cap)=>{
+    if(!own(sp,key))return;
+    if(typeof sp[key]==='string'&&sp[key].trim())speech[key]=clip(sp[key].trim(),cap);
+    else warnings.push('speech.'+key+' ignored');
+  };
+  takeLines('poke');takeLines('rapid');
+  takeStr('chatTitle',40);takeStr('self',20);takeStr('emoji',4);
+  return {canvas:{width:W,height:H,hitFree:hit,hitEdge:hit,anchorTop:y/H,anchorBottom:(y+h)/H,miniHide:0.15,smooth,renderScale},spr:out,meta:{id:String(p.id||''),name:String(p.name||p.displayName||p.id||id),author:p.author||'',license:p.license||'',source:p.source||'',format:info.format,speech:speech,warnings}};
 }
 
 // Installed packages are separate from shipped sprites and survive plugin updates.
@@ -263,7 +278,7 @@ const DEFAULTS = {
          sleepAfterMin: 5 },
   chat: {
     chatId: '',                 // 绑定的对话 ID；空 = 首次发消息时自动新建
-    chatTitle: '🦀 Clawd',      // 自动新建时用的标题
+    chatTitle: '😋 Clawd',      // 自动新建时用的标题
     autoCreate: true,
     hideUserMessage: false,     // 在对话里隐藏用户这条消息
     notifyReply: false,         // 回复完成发系统通知
@@ -314,7 +329,7 @@ const DEFAULTS = {
     music: false               // 发呆动作里加入戴耳机摇摆
   },
   poke: {
-    lines: ['干嘛戳我！', '哼。', '嗯？', '在呢在呢', '再戳就生气了…', '🦀'],
+    lines: ['干嘛戳我！', '哼。', '嗯？', '在呢在呢', '再戳就生气了…', '😋'],
     rapidLines: ['别戳了别戳了！', '头好晕…', '我要报警了'],
     rapidCount: 4
   }
@@ -793,7 +808,7 @@ async function onInputMenuToggle(event) {
     return {
       toggles: [{
         id: PROMPT_TOGGLE_ID,
-        title: '🦀 Clawd 标签',
+        title: petEmoji() + ' ' + (petName() || 'Clawd') + ' 标签',
         description: '开：告诉 AI 可以用 <clawd> 标签让桌宠做动作、说话；关：不注入（标签照样能识别）',
         isChecked: on,
         slot: 'general'
@@ -809,7 +824,8 @@ async function onInputMenuToggle(event) {
 // 标签用法说明正文（两种注入方式共用）
 const GUIDE_ID = 'clawd_tag_guide';
 function tagGuideText() {
-  return '【Clawd 桌宠】用户桌面上有一只小螃蟹 Clawd。想让它做动作或替你在桌面说句话时，在回复里写（独占一行）：\n' +
+  const who = petName() || petSpeech().self || '一只桌宠';
+  return '【Clawd 桌宠】用户桌面上有一只叫 ' + who + ' 的桌宠。想让它做动作或替你在桌面说句话时，在回复里写（独占一行）：\n' +
     '<clawd anim="动作">一句简短的话（可留空）</clawd>\n' +
     '动作：happy love shy dizzy annoyed error notify double_jump look reading yawn doze bubble coffee headphones collapse sleep think typing juggling ultrathink building wizard surf toast jelly。' +
     '一条回复最多 3 个，会按出现顺序连播（每句话跟着自己的动作出来）；只在情绪或场景合适时用，不要每句都加。';
@@ -858,7 +874,7 @@ function onPromptInput(event) {
     const c = tagGuideText();
     const esc = c.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     linkInfo.guideAt = Date.now();
-    return input + '\n\n<attachment id="' + GUIDE_ID + '" filename="🦀 Clawd 标签说明" type="text/plain" size="' + c.length + '">' + esc + '</attachment>';
+    return input + '\n\n<attachment id="' + GUIDE_ID + '" filename="' + petEmoji() + ' ' + (petName() || 'Clawd') + ' 标签说明" type="text/plain" size="' + c.length + '">' + esc + '</attachment>';
   } catch (e) { return null; }
 }
 // 告诉 AI 可以用 <clawd> 标签（不落盘：每次请求临时拼进系统提示词）
@@ -891,13 +907,13 @@ function onXmlRender(event) {
       handled: true,
       composeDsl: {
         screen: ui.default || ui,
-        state: { _anim: anim, _animRaw: animRaw, _text: text },
+        state: { _anim: anim, _animRaw: animRaw, _text: text, _name: petName(), _emoji: petEmoji() },
         memo: { fingerprint: fp },
         moduleSpec: { id: 'clawd_tag_' + fp, runtime: 'compose_dsl' }
       }
     };
   } catch (e) {
-    return { handled: true, text: '🦀 ' + (anim ? '[' + anim + '] ' : '') + text };
+    return { handled: true, text: petEmoji() + ' ' + (anim ? '[' + anim + '] ' : '') + text };
   }
 }
 
@@ -1171,7 +1187,7 @@ async function ensureChatId() {
   const created = await Tools.Chat.createNew(undefined, false, c.roleCardId || undefined);
   const id = created && created.chatId;
   if (!id) throw new Error('新建对话失败');
-  try { await Tools.Chat.updateTitle(id, c.chatTitle || '🦀 Clawd'); } catch (e) { }
+  try { await Tools.Chat.updateTitle(id, speechChatTitle()); } catch (e) { }
   settings.chat.chatId = id;
   await saveSettings();
   return id;
@@ -1474,7 +1490,34 @@ function petName() {
   const m = activePackMeta;
   const n = String((m && m.name) || '').trim();
   if (!n || n === String(m.id || '')) return '';
-  return n.slice(0, 24);
+  return Array.from(n).slice(0, 24).join('');
+}
+// 宠物包提供的发言设定（pet.json / pack.json 的 speech 字段），没有就是 {}。
+function petSpeech() {
+  return (activePackMeta && activePackMeta.speech) || {};
+}
+// 标记前缀 emoji：包里的 speech.emoji → 默认 😋
+function petEmoji() {
+  return String(petSpeech().emoji || '😋');
+}
+// 发言文本优先级：用户在设置里改过 > 宠物包提供 > 插件默认
+function speechLines(settingKey) {   // settingKey: 'lines' | 'rapidLines'
+  const packKey = settingKey === 'lines' ? 'poke' : 'rapid';
+  const def = DEFAULTS.poke[settingKey];
+  const user = settings.poke && settings.poke[settingKey];
+  if (Array.isArray(user) && user.length && user !== def) return user;
+  const pack = petSpeech()[packKey];
+  if (Array.isArray(pack) && pack.length) return pack;
+  return def;
+}
+function speechChatTitle() {
+  const c = settings.chat || {};
+  if (c.chatTitle && c.chatTitle !== DEFAULTS.chat.chatTitle) return c.chatTitle;   // 用户改过
+  const pack = petSpeech().chatTitle;
+  if (pack) return pack;
+  const who = petName();
+  if (who) return petEmoji() + ' ' + who;
+  return c.chatTitle || DEFAULTS.chat.chatTitle;
 }
 
 function openInput() {
@@ -1494,12 +1537,12 @@ function onPoke(n) {
   const P = settings.poke;
   if (pokeWindow.length >= P.rapidCount) {
     pokeWindow = [];
-    const rl = pick(P.rapidLines);   // 连戳：按台词情绪来（别戳了=生气，头好晕=转晕），默认生气
+    const rl = pick(speechLines('rapidLines'));   // 连戳：按台词情绪来（别戳了=生气，头好晕=转晕），默认生气
     sayText(rl, { anim: lineMood(rl) || 'annoyed' });
   } else if (pokeWindow.length === 2) {
     // 戳第二下：不再撒花，继续疑惑就好
   } else if (Math.random() < 0.45) {
-    const line = pick(P.lines);
+    const line = pick(speechLines('lines'));
     const m = lineMood(line);   // 台词有情绪就换成对应动作，没有就让疑惑接着播
     setTimeout(function () { if (!speech.current && !busy) sayText(line, m ? { anim: m } : { quiet: true }); }, 1100);
   }
@@ -1676,7 +1719,7 @@ reg('bind_chat', async function (p) {
   if (p.create) {
     const created = await Tools.Chat.createNew(undefined, false, settings.chat.roleCardId || undefined);
     if (!created || !created.chatId) return { ok: false, error: 'create failed' };
-    try { await Tools.Chat.updateTitle(created.chatId, p.title || settings.chat.chatTitle); } catch (e) { }
+    try { await Tools.Chat.updateTitle(created.chatId, p.title || speechChatTitle()); } catch (e) { }
     settings.chat.chatId = created.chatId;
   } else {
     settings.chat.chatId = String(p.chatId || '');

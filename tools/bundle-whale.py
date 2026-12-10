@@ -18,6 +18,16 @@ else:
 for key in ('author','license','source'):
     if not isinstance(attribution.get(key),str) or not attribution[key].strip():
         raise SystemExit('Missing attribution: '+key)
+# 发言设定（戳台词 / 对话标题 / 自称 / 标记 emoji）：source 目录里的 speech.json 优先，
+# 否则用仓库根的 default-pet-speech.json；都没有就让运行时的 fallback 生效。
+speech_file = source/'speech.json'
+if not speech_file.is_file():
+    speech_file = root/'default-pet-speech.json'
+speech = None
+if speech_file.is_file():
+    raw = json.loads(speech_file.read_text(encoding='utf-8'))
+    # 以 _ 开头的键只用于文件里的注释，不进包
+    speech = {k: v for k, v in raw.items() if not k.startswith('_')} or None
 for name in ('LICENSE.txt','NOTICE.md'):
     if not (source/name).is_file():
         raise SystemExit('Missing artwork notice: '+name)
@@ -27,6 +37,7 @@ if len(names) != 1:
 name = names[0]
 manifest = json.loads((source/name).read_text(encoding='utf-8'))
 manifest.update({key:attribution[key] for key in ('author','license','source')})
+if speech: manifest['speech'] = speech
 fmt = 'dsh' if name == 'pack.json' else 'codex'
 if fmt == 'dsh':
     if manifest.get('schema') != 1:
