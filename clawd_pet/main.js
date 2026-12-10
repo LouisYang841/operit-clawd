@@ -255,7 +255,7 @@ function petPlay(name, ms) { evalPet('window.clawdPlay&&window.clawdPlay(' + JSO
 // ==================== 跟随对话状态 ====================
 // 「工作」是一个持续状态：设了就一直播，直到 setWork(null)
 let curWork = null, workSince = 0, lastRuntimeAt = 0;
-let watchInfo = { events: 0, last: null, ignored: 0 };
+let watchInfo = { events: 0, nativeEvents: 0, fallbackEvents: 0, toolEvents: 0, unscopedTools: 0, last: null, ignored: 0 };
 function setWork(name) {
   if (!name && typeof pendingTimer !== 'undefined' && pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; pendingWork = null; }
   // 收工（null）总是推给页面：重装后 JS 这边是 null，但页面可能还停在上一次的动作上
@@ -297,11 +297,11 @@ function inScope(p) {
   if (!bound) return p.slot === 'main';
   return p.chatId === bound;
 }
-function onChatRuntime(event) {
+function onChatRuntime(event, source) {
   try {
     let p = (event && (event.eventPayload || event.payload)) || event || {};
     watchInfo.events++;
-    watchInfo.last = { at: Date.now(), chatId: p.chatId, slot: p.slot, state: p.state, tool: p.toolName || '',
+    watchInfo.last = { at: Date.now(), source: source || 'chat_runtime', chatId: p.chatId, slot: p.slot, state: p.state, tool: p.toolName || '',
                        n: p.currentTurnToolInvocationCount | 0 };
     if (!settings || !(settings.watch && settings.watch.enabled !== false)) return;
     if (!inScope(p)) { watchInfo.ignored++; return; }
@@ -325,8 +325,8 @@ function onChatRuntime(event) {
         // 工具循环里输出文字：保持手上的活不变
         break;
       case 'executing_tool': case 'tool_progress':
-        if (loopAnim) setWorkSoft(loopAnim);
-        else setWorkSoft(W.toolDetail !== false ? toolAnim(p.toolName) : 'typing');
+        const workAnim = loopAnim || (W.toolDetail !== false ? toolAnim(p.toolName) : 'typing');
+        if (source === 'tool_lifecycle') setWork(workAnim); else setWorkSoft(workAnim);
         break;
       case 'summarizing': setWork('sweeping'); break;
       case 'executing_plan': setWork('building'); break;
@@ -337,7 +337,7 @@ function onChatRuntime(event) {
         break;
       }
       case 'completed': case 'idle': {
-        const was = curWork, longEnough = workSince && Date.now() - workSince > 1500;
+        const was = curWork, longEnough = source === 'chat_message' || (workSince && Date.now() - workSince > 1500);
         setWork(null);
         if (pendingLink) { flushLink(); break; }   // 本条回复带了联动标签：只播它
         // Clawd 自己发的消息由 sendToChat 负责「开心 + 念回复」，这里不重复
@@ -352,6 +352,101 @@ function onChatRuntime(event) {
     }
   } catch (e) { lastTickError = 'runtime: ' + e; }
 }
+
+// Compatibility mode is deliberately less precise than the native chat-runtime hook.
+// Tool lifecycle payloads can omit chatId; never attribute an unscoped tool to a bound chat.
+let toolLifecycleHookStatus = 'not_registered';
+let fallbackWatch = { chatId: '', userKey: '', toolCount: 0, active: Object.create(null), seq: 0 };
+function fallbackEnabled() {
+  return !!settings && !!settings.watch && settings.watch.enabled !== false && watchInfo.nativeEvents === 0;
+}
+function fallbackScope(chatId) {
+  return settings.watch.scope === 'all' || (!!chatId && !!settings.chat && chatId === settings.chat.chatId);
+}
+function fallbackActiveCount() {
+  return Object.keys(fallbackWatch.active).reduce(function (n, k) { return n + fallbackWatch.active[k]; }, 0);
+}
+function resetFallbackWatch() {
+  fallbackWatch.chatId = '';
+  fallbackWatch.toolCount = 0;
+  fallbackWatch.active = Object.create(null);
+  fallbackWatch.seq++;
+}
+function fallbackState(source, state, chatId, tool) {
+  watchInfo.fallbackEvents++;
+  onChatRuntime({eventPayload:{state:state,chatId:chatId||'',toolName:tool||'',
+    currentTurnToolInvocationCount:fallbackWatch.toolCount}},source);
+}
+function onFallbackChatMessage(event) {
+  if (!fallbackEnabled()) return;
+  const p = (event && (event.eventPayload || event.payload)) || {};
+  const name = String(event && (event.eventName || event.event) || '');
+  if (name !== 'message_persisted' || !p.chatId || !fallbackScope(p.chatId)) return;
+  const sender = String(p.sender || '').toLowerCase();
+  if (sender === 'user') {
+    const key = p.chatId + ':' + String(p.timestamp || '');
+    if (fallbackWatch.userKey === key) return;
+    fallbackWatch.userKey = key;
+    if (fallbackWatch.chatId !== p.chatId || !curWork) {
+      resetFallbackWatch();
+      fallbackWatch.chatId = p.chatId;
+      fallbackState('chat_message', 'processing', p.chatId);
+    } else {
+      fallbackWatch.toolCount = 0;
+      fallbackState('chat_message', 'processing', p.chatId);
+    }
+  } else if ((sender === 'ai' || sender === 'assistant') && Number(p.completedAt) > 0 &&
+             fallbackWatch.chatId === p.chatId && fallbackActiveCount() === 0) {
+    // Persisted, completed AI message is a best-effort turn-completion signal, not a runtime event.
+    fallbackState('chat_message', 'completed', p.chatId);
+    resetFallbackWatch();
+  }
+}
+function onToolLifecycleHook(event) {
+  // This hook is also called synchronously for interception. Never modify or block a tool.
+  const name = String(event && (event.eventName || event.event) || '');
+  if (name === 'tool_call_intercept') return {action:'allow'};
+  try {
+    if (!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name)) return {ok:true};
+    watchInfo.toolEvents++;
+    if (!fallbackEnabled()) return {ok:true};
+    const p = (event && (event.eventPayload || event.payload)) || {};
+    const tool = String(p.toolName || '');
+    watchInfo.lastTool = { at:Date.now(), event:name, tool:tool, chatId:p.chatId || '' };
+    if (!tool || /^(?:clawd(?:[._:/-]|$)|clawd_pet(?:[._:/-]|$))/i.test(tool)) return {ok:true};
+    if (!fallbackScope(p.chatId)) { watchInfo.unscopedTools++; return {ok:true}; }
+    const active = fallbackWatch.active;
+    if (name === 'tool_execution_started') {
+      fallbackWatch.seq++;
+      active[tool] = (active[tool] || 0) + 1;
+      fallbackWatch.toolCount++;
+      fallbackState('tool_lifecycle','executing_tool',p.chatId || '',tool);
+    } else if (active[tool]) {
+      lastRuntimeAt = Date.now();
+      if (name === 'tool_execution_error' || (name === 'tool_execution_result' && p.success === false)) {
+        // A failed tool does not mean the whole agent turn failed.
+        if (hostReady) petPlay('error', 1500);
+      } else if (name === 'tool_execution_finished') {
+        if (--active[tool] <= 0) delete active[tool];
+        if (!fallbackActiveCount()) {
+          if (fallbackWatch.chatId) {
+            setWorkSoft('think');
+          } else {
+            const seq = ++fallbackWatch.seq;
+            const dwell = (settings.watch.minDwellMs | 0) || 1500;
+            setTimeout(function () {
+              if (fallbackEnabled() && fallbackWatch.seq === seq && !fallbackActiveCount() && !fallbackWatch.chatId) {
+                setWork(null); resetFallbackWatch();
+              }
+            }, Math.max(0,dwell-(Date.now()-workSince)));
+          }
+        }
+      }
+    }
+  } catch (e) { watchInfo.fallbackError = String(e); }
+  return {ok:true};
+}
+
 // 页面重建后把持续状态补发回去
 function resyncPet() {
   if (!hostReady) return;
@@ -686,9 +781,11 @@ function onXmlRender(event) {
 
 // 兜底：长时间没有状态事件就别一直干活
 function watchdog() {
-  // 有时收不到 completed：20 秒没有任何状态变化就当这一轮结束了
-  if (curWork && !busy && Date.now() - lastRuntimeAt > 20000) {
+  // 缺少结束事件时复位；兼容模式的工具/消息事件更稀疏，给长任务更长时间。
+  const timeout = watchInfo.nativeEvents === 0 ? (fallbackActiveCount() ? 600000 : 120000) : 20000;
+  if (curWork && !busy && Date.now() - lastRuntimeAt > timeout) {
     watchInfo.watchdogAt = Date.now();
+    resetFallbackWatch();
     setWork(null);
     if (pendingLink) flushLink();
   }
@@ -1332,7 +1429,11 @@ reg('status', async function () {
     native: hostReady ? nativeState() : null, busy: busy,
     speaking: speech.current, queue: speech.queue.length,
     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
-    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, migrate: migrateInfo, runtimeHook: watchInfo.events > 0 ? 'receiving' : 'no_events_yet'
+    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
+    runtimeHookStatus: runtimeHookStatus, toolLifecycleHookStatus: toolLifecycleHookStatus,
+    runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
+    toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'completed AI message is approximate' }
   };
 });
 reg('get_config', async function () { return { ok: true, settings: settings }; });
@@ -1435,11 +1536,20 @@ function registerToolPkg() {
     try { ToolPkg.registerAppLifecycleHook({ id: h[0], event: h[1], function: onLifecycle }); }
     catch (e) { hostError = 'hook ' + h[1] + ': ' + e; }
   }
-  // 跟随对话状态（需要 ToolPkg API 1.0.1）
+  // 优先原生运行时钩子；仅在注册失败时安装兼容工具监听（避免在正常环境拦截每个工具）。
   try {
+    if (typeof ToolPkg.registerChatRuntimeHook !== 'function') throw new Error('registerChatRuntimeHook unavailable');
     ToolPkg.registerChatRuntimeHook({ id: 'clawd_chat_runtime', function: onChatRuntimeHook });
     runtimeHookStatus = 'registered';
-  } catch (e) { runtimeHookStatus = 'failed: ' + e; }
+    toolLifecycleHookStatus = 'not_needed';
+  } catch (e) {
+    runtimeHookStatus = 'failed: ' + e;
+    try {
+      if (typeof ToolPkg.registerToolLifecycleHook !== 'function') throw new Error('registerToolLifecycleHook unavailable');
+      ToolPkg.registerToolLifecycleHook({ id: 'clawd_tool_lifecycle', function: onToolLifecycleHook });
+      toolLifecycleHookStatus = 'registered';
+    } catch (err) { toolLifecycleHookStatus = 'failed: ' + err; }
+  }
   // 标签联动：消息落库 → 读 <clawd>/moodlet；系统提示词 → 告诉 AI 有 <clawd>；渲染 → 主对话卡片
   try { ToolPkg.registerChatMessageHook({ id: 'clawd_chat_message', function: onChatMessageHook }); }
   catch (e) { linkInfo.hookError = 'message: ' + e; }
@@ -1497,6 +1607,8 @@ function tryBoot(attempt) {
 function onLifecycle() { try { tryBoot(0); } catch (e) { } return { ok: true }; }
 let runtimeHookStatus = 'not_registered';
 function onChatRuntimeHook(event) {
+  watchInfo.nativeEvents++;
+  if (watchInfo.nativeEvents === 1) resetFallbackWatch();
   // 钩子可能在桌宠初始化前就来，先确保启动，但不阻塞
   if (!settings) { try { tryBoot(0); } catch (e) { } return { ok: true }; }
   onChatRuntime(event);
@@ -1506,6 +1618,7 @@ function onChatRuntimeHook(event) {
 function onChatMessageHook(event) {
   if (!settings) { try { tryBoot(0); } catch (e) { } return { ok: true }; }
   onChatMessage(event);
+  try { onFallbackChatMessage(event); } catch (e) { watchInfo.fallbackError = String(e); }
   return { ok: true };
 }
 function onSystemPromptHook(event) {
@@ -1520,3 +1633,4 @@ exports.onInputMenuToggle = onInputMenuToggle;
 exports.onPromptInput = onPromptInput;
 exports.onLifecycle = onLifecycle;
 exports.onChatRuntimeHook = onChatRuntimeHook;
+exports.onToolLifecycleHook = onToolLifecycleHook;
