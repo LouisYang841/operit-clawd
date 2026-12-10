@@ -71,16 +71,20 @@ jobs:
             echo "::warning::tag $TAG 与 manifest.json 的 version ($V) 不一致，下载方会看到版本对不上"
           fi
           ls -l dist/clawd_pet.toolpkg
+          # 固定抬头（系统要求/安装）+ GitHub 自动生成的 changelog，拼成 release notes
+          HEADER=$(cat .github/release-header.md)
+          AUTO=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" --jq .body 2>/dev/null || true)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "release $TAG 已存在，覆盖上传 asset"
             gh release upload "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" --clobber
           else
             if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
               gh release create "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
-                --title "ClawdPet $TAG" --generate-notes
+                --title "ClawdPet $TAG" --notes "$HEADER"$'\n\n'"$AUTO"
             else
               gh release create "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
-                --target "$GITHUB_SHA" --title "ClawdPet $TAG" --generate-notes
+                --target "$GITHUB_SHA" --title "ClawdPet $TAG" --notes "$HEADER"$'\n\n'"$AUTO"
             fi
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \

@@ -20,9 +20,19 @@
 
 ![more](docs/clawd_rest_showcase.gif)
 
+## 系统要求
+
+| 项 | 要求 |
+|---|---|
+| Operit | **≥ 1.12.2**（需要 ToolPkg API 1.0.1 的运行态 Hook `registerChatRuntimeHook`） |
+| Android | 8.0+（minSdk 26），并授予悬浮窗权限 |
+| 文件访问 | 可选。没有 Shizuku / 文件工具时会退化为内联素材，功能不受影响 |
+
+低于 1.12.2 时，插件会自动退回 `registerToolLifecycleHook` 兼容层，而该层拿不到 `chatId` / 回合归属 / 完成信号，表现为：**桌面乱闪、静息时乱动、回复结束不庆祝、工具返回空**。这不是插件本身的问题，升级 Operit 即可（背景见 [AAswordman/Operit#1542](https://github.com/AAswordman/Operit/issues/1542)）。
+
 ## 安装
 
-1. 下载 [Release](../../releases) 里的 `clawd_pet.toolpkg`，在 Operit 里导入。
+1. 下载 [Release](../../releases) 里的 `clawd_pet.toolpkg`，在 Operit 里导入（固定链接：[releases/latest/download/clawd_pet.toolpkg](../../releases/latest/download/clawd_pet.toolpkg)）。
 2. 授予悬浮窗权限。
 3. 第一次启动时，素材会释放到 `/sdcard/Download/Operit/plugins/clawd_pet/sprites/`。设置保存在同目录的 `settings.json`。
 
