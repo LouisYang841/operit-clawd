@@ -2,6 +2,11 @@ name: Build ToolPkg
 on:
   push:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：填 tag（如 v1.0.1）则构建完自动发布 Release（留空只构建）'
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -49,3 +54,48 @@ jobs:
           name: clawd_pet-toolpkg
           path: dist/clawd_pet.toolpkg
           if-no-files-found: error
+
+  # artifact 匿名下载会 401（需要 actions:read 凭据）且 90 天过期，不能当分发渠道。
+  # Release 资产是公开直链、免登录、不过期，README 里已经指向 Releases。
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clawd_pet-toolpkg
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check tag matches manifest version
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          V=$(python3 -c "import json;print(json.load(open('clawd_pet/manifest.json'))['version'])")
+          echo "manifest version=$V tag=$TAG"
+          if [ "v$V" != "$TAG" ]; then
+            echo "::warning::tag $TAG 与 manifest.json 的 version ($V) 不一致，下载方会看到版本对不上"
+          fi
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          ls -la
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release $TAG 已存在，覆盖上传 asset"
+            gh release upload "$TAG" clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+              gh release create "$TAG" clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
+                --title "ClawdPet $TAG" --generate-notes
+            else
+              gh release create "$TAG" clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" --title "ClawdPet $TAG" --generate-notes
+            fi
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+            --jq '.url, (.assets[] | "asset: \(.name) \(.size) bytes  \(.url)")'
