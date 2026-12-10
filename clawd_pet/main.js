@@ -1633,7 +1633,7 @@ reg('petpack_list', async function(){
 });
 reg('status', async function () {
   return {
-    ok: true, version: '1.0.1', hostReady: hostReady, hostError: hostError, lastTickError: lastTickError,
+    ok: true, version: '1.0.2', hostReady: hostReady, hostError: hostError, lastTickError: lastTickError,
     native: hostReady ? nativeState() : null, busy: busy,
     speaking: speech.current, queue: speech.queue.length,
     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
