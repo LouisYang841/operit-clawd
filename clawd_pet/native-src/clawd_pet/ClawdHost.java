@@ -67,6 +67,76 @@ public final class ClawdHost {
     private static WebView petView;
     private static WindowManager.LayoutParams lp;
 
+    // Latest target is stored once in the host, not periodically overwritten by
+    // individual ToolPkg JS contexts. All WebView operations run on the UI thread.
+    private static volatile String agentWork = "";
+    private static volatile String agentPageState = "null";
+    private static volatile long agentPageAt = 0;
+    private static long agentPageGeneration = 0;
+    private static long agentRequest = 0;
+    private static long agentAppliedRequest = 0;
+    private static final Runnable AGENT_SYNC = new Runnable() {
+        @Override public void run() {
+            if (petView == null) return;
+            syncAgentPage();
+            UI.postDelayed(this, 1500);
+        }
+    };
+    private static void invalidateAgentPage() {
+        agentPageGeneration++;
+        agentPageState = "null";
+        agentPageAt = 0;
+    }
+    private static void startAgentSync() {
+        UI.removeCallbacks(AGENT_SYNC);
+        UI.post(AGENT_SYNC);
+    }
+    public static void setAgentWork(Context ctx, final String name) {
+        UI.post(new Runnable() {
+            @Override public void run() {
+                String next = name == null ? "" : name;
+                if (!next.isEmpty() && !next.matches("[a-zA-Z0-9_]{1,64}")) return;
+                agentWork = next;
+                syncAgentPage();
+            }
+        });
+    }
+    public static void syncAgentWork(Context ctx) {
+        UI.post(new Runnable() {
+            @Override public void run() { syncAgentPage(); }
+        });
+    }
+    public static String getAgentWorkState(Context ctx) {
+        return "{\"available\":true,\"desired\":" +
+                (agentWork.isEmpty() ? "null" : "\"" + esc(agentWork) + "\"") +
+                ",\"page\":" + agentPageState + ",\"pageAt\":" + agentPageAt + "}";
+    }
+    private static void syncAgentPage() {
+        final WebView view = petView;
+        if (view == null) return;
+        final long generation = agentPageGeneration;
+        final long request = ++agentRequest;
+        final String desired = agentWork;
+        final String literal = desired.isEmpty() ? "null" : "\"" + esc(desired) + "\"";
+        try {
+            view.evaluateJavascript("(function(){if(typeof window.clawdWork!=='function'||typeof window.clawdState!=='function')return null;window.clawdWork(" + literal + ",1);return window.clawdState();})()",
+                new android.webkit.ValueCallback<String>() {
+                    @Override public void onReceiveValue(String value) {
+                        if (petView != view || agentPageGeneration != generation ||
+                            request < agentAppliedRequest || !desired.equals(agentWork)) return;
+                        try {
+                            Object decoded = new org.json.JSONTokener(value == null ? "null" : value).nextValue();
+                            if (!(decoded instanceof String)) return;
+                            org.json.JSONObject state = new org.json.JSONObject((String) decoded);
+                            agentPageState = state.toString();
+                            agentPageAt = System.currentTimeMillis();
+                            agentAppliedRequest = request;
+                        } catch (Exception ignored) { }
+                    }
+                });
+        } catch (Throwable t) { lastError = "syncAgentPage: " + t; }
+    }
+
     private static WebView bubbleView;
     private static WindowManager.LayoutParams blp;
     private static boolean bubbleVisible = false;
@@ -131,7 +201,7 @@ public final class ClawdHost {
         return PetPackArchive.prepare(root);
     }
 
-    public static String version() { return "clawd-host-9-petpacks"; }
+    public static String version() { return "clawd-host-10-work-sync"; }
 
     public static boolean canOverlay(Context ctx) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
@@ -209,7 +279,9 @@ public final class ClawdHost {
                         wm.addView(petView, lp);
                         applyGestureExclusion();
                     }
+                    invalidateAgentPage();
                     petView.loadDataWithBaseURL(baseUrl, petHtml, "text/html", "utf-8", null);
+                    startAgentSync();
 
                     if (bubbleView == null) {
                         bubbleView = createBubbleView();
@@ -251,6 +323,8 @@ public final class ClawdHost {
                     }
                 } catch (Throwable t) { lastError = "hide: " + t; }
                 petView = null;
+                UI.removeCallbacks(AGENT_SYNC);
+                invalidateAgentPage();
                 cleanupInfo = cleanupOrphans();
             }
         });
@@ -259,7 +333,11 @@ public final class ClawdHost {
     public static void setPetHtml(Context ctx, final String html, final String baseUrl) {
         UI.post(new Runnable() {
             @Override public void run() {
-                if (petView != null) petView.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null);
+                if (petView != null) {
+                    invalidateAgentPage();
+                    petView.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null);
+                    startAgentSync();
+                }
             }
         });
     }

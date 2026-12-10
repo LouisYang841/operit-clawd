@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.5'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.6'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -481,6 +481,10 @@ async function ensureHost(force) {
 function nativeState() {
   try { return JSON.parse(String(Host.callStatic('getState', ctx))); } catch (e) { return { error: String(e) }; }
 }
+function agentWorkState() {
+  try { return JSON.parse(String(Host.callStatic('getAgentWorkState',ctx))); }
+  catch(e) { return {available:false,error:String(e)}; }
+}
 function evalPet(js) { try { Host.callStatic('evalPet', ctx, js); } catch (e) { hostError = 'evalPet: ' + e; } }
 function evalBubble(js) { try { Host.callStatic('evalBubble', ctx, js); } catch (e) { hostError = 'evalBubble: ' + e; } }
 function bubbleCall(evt, data) { evalBubble('window.bubble&&window.bubble(' + JSON.stringify(evt) + ',' + JSON.stringify(data || {}) + ')'); }
@@ -490,30 +494,47 @@ function petPlay(name, ms) { evalPet('window.clawdPlay&&window.clawdPlay(' + JSO
 // 「工作」是一个持续状态：设了就一直播，直到 setWork(null)
 let curWork = null, workSince = 0, lastRuntimeAt = 0;
 let watchInfo = { events: 0, nativeEvents: 0, fallbackEvents: 0, toolEvents: 0, unscopedTools: 0, last: null, ignored: 0 };
-function setWork(name) {
-  if (!name && typeof pendingTimer !== 'undefined' && pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; pendingWork = null; }
-  // 收工（null）总是推给页面：重装后 JS 这边是 null，但页面可能还停在上一次的动作上
-  if (name === curWork && name) return;
-  curWork = name || null;
-  workSince = curWork ? Date.now() : 0;
-  watchInfo.transitions = (watchInfo.transitions || []).concat([{at:Date.now(),work:curWork,source:watchInfo.last && watchInfo.last.source}]).slice(-24);
-  if (hostReady) evalPet('window.clawdWork&&window.clawdWork(' + JSON.stringify(curWork) + ')');
+// The Android host owns the latest desired work state across WebView reloads.
+// A successful bridge call is not an acknowledgement from the renderer.
+function pushWork(name) {
+  if (!hostReady) return;
+  try {
+    Host.callStatic('setAgentWork',ctx,name||'');
+    watchInfo.workBridge='native';
+  } catch(e) {
+    watchInfo.workBridge='legacy_no_ack';
+    watchInfo.workBridgeError=String(e);
+    evalPet('window.clawdWork&&window.clawdWork('+JSON.stringify(name||null)+',1)');
+  }
 }
-// 带最短停留的切换：同一个动作至少播 minDwellMs，避免状态来回闪
-let pendingWork = null, pendingTimer = null;
+function setWork(name) {
+  if (pendingTimer) clearTimeout(pendingTimer);
+  pendingTimer=null; pendingWork=null;
+  const v=name||null;
+  if (v!==curWork) {
+    curWork=v;
+    workSince=v?Date.now():0;
+    watchInfo.transitions=(watchInfo.transitions||[]).concat([{at:Date.now(),work:v,source:watchInfo.last&&watchInfo.last.source}]).slice(-24);
+  }
+  // Repeated values repair a lost push without resetting the dwell clock.
+  pushWork(v);
+}
+let pendingWork=null,pendingTimer=null;
 function setWorkSoft(name) {
-  const dwell = (settings.watch && settings.watch.minDwellMs) | 0 || 1500;
-  if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
-  pendingWork = null;
-  if (name === curWork) return;
-  const left = curWork ? dwell - (Date.now() - workSince) : 0;
-  if (left <= 0) { setWork(name); return; }
-  pendingWork = name;
-  pendingTimer = setTimeout(function () {
-    pendingTimer = null;
-    if (pendingWork && curWork) setWork(pendingWork);   // 期间若已结束（curWork=null）就不再补
-    pendingWork = null;
-  }, left);
+  const v=name||null;
+  if (!v || v===curWork) { setWork(v); return; }
+  const dwell=(settings.watch&&settings.watch.minDwellMs)|0||1500;
+  if (pendingTimer) clearTimeout(pendingTimer);
+  pendingTimer=null; pendingWork=null;
+  const left=curWork?dwell-(Date.now()-workSince):0;
+  if (left<=0) { setWork(v); return; }
+  pendingWork=v;
+  pendingTimer=setTimeout(function(){
+    const next=pendingWork;
+    pendingTimer=null; pendingWork=null;
+    // Terminal events explicitly cancel this timer. Do not replay superseded work.
+    if(next) setWork(next);
+  },left);
 }
 function toolAnim(tool) {
   const t = String(tool || '').toLowerCase();
@@ -730,7 +751,7 @@ function onToolLifecycleHook(event) {
 // 页面重建后把持续状态补发回去
 function resyncPet() {
   if (!hostReady) return;
-  if (curWork) evalPet('window.clawdWork&&window.clawdWork(' + JSON.stringify(curWork) + ')');
+  try { Host.callStatic('syncAgentWork',ctx); } catch(e) { if(curWork) pushWork(curWork); }
   lastBatteryAt = 0;
 }
 // ==================== 标签联动（moodlet / <clawd>） ====================
@@ -1809,6 +1830,7 @@ reg('status', async function () {
   return {
     ok: true, version: PACKAGE_VERSION, hostReady: hostReady, hostError: hostError, lastTickError: lastTickError,
     native: hostReady ? nativeState() : null, busy: busy,
+    pageWorkSync: hostReady ? agentWorkState() : null,
     speaking: speech.current, queue: speech.queue.length,
     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
     work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, petPack:{id:settings.pet.packId||'default',meta:activePackMeta,error:petPackError}, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',

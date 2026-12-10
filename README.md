@@ -39,6 +39,8 @@
 - v1.0.5：兼容模式使用正在执行的工具数计算忙碌阈值，遵循最短动作停留时间；观察到用户回合时在工具间隙保持思考，没有观察到回合时短暂保留上一个动作后回待机，不凭超时庆祝。完成消息加 3 秒静默窗口仍为近似判定。短工具可能被合并以避免闪动。
 - `watch.transitions` 记录最近工作动作切换，`watch.activeTools` 记录当前并发工具数；`hookRegistrationLocal` 保留本实例注册记录，`observed` 表示实际收到事件。v1.0.5 尚需真机复测。
 
+- v1.0.6：工作态优先于一次性动画，重复推送不会重启动画。原生宿主保存目标状态，每 1.5 秒幂等同步页面并记录异步回执。`clawd_status.pageWorkSync` 提供 `desired`、`page.work`、`page.cur`、`page.expected`、`page.renderStatus`、`pageAt`，用于区分调度、桥接及素材绘制问题。兼容旧 DEX 时无页面回执，建议彻底重启 Operit 后再诊断。
+
 ## 更换宠物包
 
 ### 已安装插件的用户（无需 Fork）

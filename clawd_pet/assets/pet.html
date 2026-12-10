@@ -39,7 +39,7 @@ var WHALE_ATLAS = /*__WHALE_ATLAS__*/"";
 var w = document.getElementById('w'), flip = document.getElementById('flip');
 var els = {}, cur = null, mode = 'free', side = 'none';
 var flashTimer = null, flashing = false, lastActive = Date.now();
-// 分层状态：flash（一次性反应） > work（跟随对话） > sleep > idle 变体 > 基础待机
+// 分层状态：work（持续工作） > flash（一次性反应） > sleep > idle 变体 > 基础待机
 var work = null;          // 当前「工作」动画名（null = 没在干活）
 var lowBattery = false;
 var idleVariant = null, idleVariantUntil = 0, nextVariantAt = Date.now() + 15000;
@@ -63,7 +63,7 @@ if(CFG.importedPack){cv.style.setProperty('--lean','0deg');cv.style.setProperty(
 if (!CFG.importedPack && CFG.leanDeg != null) cv.style.setProperty('--lean', (+CFG.leanDeg || 0) + 'deg');
 if (!CFG.importedPack && CFG.leanShift != null) cv.style.setProperty('--shift', (+CFG.leanShift || 0) + '%');
 function wobble() { cv.classList.remove('wob'); void cv.offsetWidth; cv.classList.add('wob'); }
-var sp = { v: null, img: null, f: 0, n: 1, t: null }, sprCache = {};
+var sp = { v: null, img: null, f: 0, n: 1, t: null, drawStatus: 'none', lastDrawAt: 0 }, sprCache = {};
 function sprImg(src) { if (!sprCache[src]) { var i = new Image(); i.src = src.indexOf('@builtin-whale/')===0?WHALE_ATLAS[src.slice(15)]:src; sprCache[src] = i; } return sprCache[src]; }
 // A horizontal strip contains whole, equally sized logical frames.
 function sprDraw() {
@@ -89,6 +89,8 @@ function sprDraw() {
 }
 function sprStep() {
   var drawn = sprDraw();
+  sp.drawStatus = drawn === true ? 'drawn' : drawn === null ? 'invalid' : 'loading';
+  if (drawn === true) sp.lastDrawAt = Date.now();
   if (drawn === null) return;
   if (!drawn) { sp.t = setTimeout(sprStep, 60); return; }
   var v = sp.v, h = (v.hold && v.hold[sp.f]) || 1;
@@ -103,7 +105,7 @@ function sprStop() { clearTimeout(sp.t); cv.classList.remove('on'); }
 function sprPlay(name) {
   var vs = SPR[name], v = vs[Math.floor(Math.random() * vs.length)];
   clearTimeout(sp.t);
-  sp.v = v; sp.f = 0; sp.img = sprImg(v.src);
+  sp.v = v; sp.f = 0; sp.drawStatus = 'loading'; sp.lastDrawAt = 0; sp.img = sprImg(v.src);
   cv.classList.add('on');
   sprStep();
 }
@@ -136,6 +138,7 @@ function miniOf(name) {
 }
 
 function flash(name, ms) {
+  if (work) { rest(); return; }
   clearTimeout(flashTimer);
   flashing = true;
   play(miniOf(name), true);
@@ -153,6 +156,7 @@ function baseState() {
   return 'idle';
 }
 function rest() {
+  if (work && flashing) { clearTimeout(flashTimer); flashTimer=null; flashing=false; }
   if (flashing) return;
   var s = baseState();
   if (cur !== s) play(s, true);
@@ -257,21 +261,25 @@ window.clawd = function (e) {
       setTimeout(function(){ if (w.className === 'hop') w.className = ''; }, 500);
       break;
   }
+  if (work) rest(); // gestures may reposition the window, not replace active work
 };
 
 // ===== 供 JS 主控调用 =====
 // 一次性动作；ms=0 表示一直保持（直到下一次 flash/rest）
 window.clawdPlay = function (name, ms) {
+  if (work) { rest(); return; }
   touchActive();
   if (ms) flash(name, ms);
   else { clearTimeout(flashTimer); flashing = false; play(miniOf(name), true); }
 };
 // 持续的「工作」状态；name=null 结束
-window.clawdWork = function (name) {
-  if (name) touchActive();
-  if (work === name) return;
-  work = name || null;
-  rest();
+window.clawdWork = function (name, preempt) {
+  var next = name || null;
+  if (next !== work) touchActive();
+  work = next;
+  if (work && flashing) { clearTimeout(flashTimer); flashTimer=null; flashing=false; }
+  rest(); // same name still reconciles, but play() does not restart the same animation
+  return window.clawdState();
 };
 window.clawdSet = function (o) {
   if ('lowBattery' in o) lowBattery = !!o.lowBattery;
@@ -280,7 +288,7 @@ window.clawdSet = function (o) {
 };
 window.clawdRest = function () { clearTimeout(flashTimer); flashing = false; rest(); };
 window.clawdInit = function (m, s) { setMode(m, s); rest(); };
-window.clawdState = function () { return JSON.stringify({ cur: cur, work: work, mode: mode, flashing: flashing, lowBattery: lowBattery, idleVariant: idleVariant }); };
+window.clawdState = function () { return JSON.stringify({ cur: cur, work: work, expected: work ? baseState() : null, mode: mode, flashing: flashing, lowBattery: lowBattery, idleVariant: idleVariant, renderStatus: SPR[cur] ? sp.drawStatus : 'image', frame: SPR[cur] ? sp.f : null, lastDrawAt: sp.lastDrawAt }); };
 
 setInterval(function () { maybeIdleVariant(); rest(); }, 3000);
 
