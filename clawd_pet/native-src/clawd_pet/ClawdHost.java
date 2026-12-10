@@ -201,7 +201,17 @@ public final class ClawdHost {
         return PetPackArchive.prepare(root);
     }
 
-    public static String version() { return "clawd-host-10-work-sync"; }
+    public static String version() { return "clawd-host-12-private-state"; }
+
+    public static String readPrivateState(Context ctx, String name) throws Exception {
+        return PetStateStore.readPrivate(ctx, name);
+    }
+    public static String writePrivateState(Context ctx, String name, String raw, boolean onlyIfAbsent) throws Exception {
+        return PetStateStore.writePrivate(ctx, name, raw, onlyIfAbsent);
+    }
+    public static String readLegacyState(String name, boolean oldest) throws Exception {
+        return PetStateStore.readLegacy(name, oldest);
+    }
 
     public static boolean canOverlay(Context ctx) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);

@@ -111,7 +111,7 @@ function Screen(ctx) {
       setCfg(next);
     }
     return call(ctx, "clawd_set_config", { patch: p }).then(function (r) {
-      if (r && r.ok === false) setMsg("保存失败：" + s(r.error)); else if (okText) setMsg(okText);
+      if (r && r.ok === false) setMsg("保存失败：" + s(r.error)); else if (r && r.persisted === false) setMsg("已生效，但未保存：" + s(r.storageError)); else if (okText) setMsg(okText);
     }, function (e) { setMsg("保存失败：" + s(e && e.message || e)); });
   }
   function loadChats() {
@@ -120,13 +120,13 @@ function Screen(ctx) {
       function (e) { setMsg("读取对话失败：" + s(e && e.message || e)); });
   }
   function bind(id) {
-    return call(ctx, "clawd_bind_chat", { chatId: id }).then(function () {
-      setShowPick(false); setMsg("已绑定"); return refresh();
+    return call(ctx, "clawd_bind_chat", { chatId: id }).then(function (r) {
+      setShowPick(false); setMsg(r && r.ok ? (r.persisted === false ? "已绑定，但未保存：" + s(r.storageError) : "已绑定") : "绑定失败：" + s(r && r.error)); return refresh();
     });
   }
   function createBind() {
     return call(ctx, "clawd_bind_chat", { create: true, title: newTitle || "" }).then(function (r) {
-      setShowPick(false); setMsg(r && r.ok ? "已新建并绑定" : "新建失败：" + s(r && r.error)); return refresh();
+      setShowPick(false); setMsg(r && r.ok ? (r.persisted === false ? "已新建并绑定，但未保存：" + s(r.storageError) : "已新建并绑定") : "新建失败：" + s(r && r.error)); return refresh();
     });
   }
 

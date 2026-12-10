@@ -11,12 +11,11 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.11'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.12'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
 const LEGACY_DIR = '/sdcard/Download/Operit/plugins/com.clawd.desk';   // 改名前的配置目录
-const SETTINGS_PATH = CFG_DIR + '/settings.json';
 const TICK_MS = 250;
 
 // 旧版 SVG 皮肤已移除，只保留像素皮肤（sprites/ 下的序列帧）
@@ -245,7 +244,7 @@ async function persistPackChoice(id, imported) {
 }
 async function importInbox(force) {
   if (!hostReady) throw new Error('Native host not ready');
-  if(settingsState.indexOf('read-error')===0)throw new Error('Settings unavailable: '+settingsState);
+  if(stateBlocked(settingsState))throw new Error('Settings unavailable: '+settingsState);
   const id = String(Host.callStatic('preparePetPack', CFG_DIR) || '');
   if (!id) return null;
   if (!force && settings.pet.lastImportedPack === id) return null;
@@ -415,7 +414,11 @@ async function readText(p) {
 // 写失败不再静默：按路径记下最后一次错误，clawd_status 里能看到
 const writeFails = {};
 async function writeText(p, s) {
-  try { await Tools.Files.write(p, s, false); delete writeFails[p]; return true; }
+  try {
+    const r=await Tools.Files.write(p, s, false);
+    if(r && r.success===false)throw new Error(String(r.error||r.message||'write failed'));
+    delete writeFails[p]; return true;
+  }
   catch (e) { writeFails[p] = String(e); return false; }
 }
 function writeFailsStr() {
@@ -425,36 +428,87 @@ function writeFailsStr() {
 }
 async function ensureDir(p) { try { await Tools.Files.mkdir(p, true); } catch (e) { } }
 
-// 旧版（com.clawd.desk）的设置、养成数据、素材：新目录还没有设置时整份搬过来，旧目录原样保留
-let migrateInfo = '';
-async function migrateLegacy() {
-  if (await readText(SETTINGS_PATH)) return;
-  if (!(await readText(LEGACY_DIR + '/settings.json'))) return;
-  const done = [];
-  for (const f of ['settings.json', 'stats.json', 'stats.backup.json']) {
-    const t = await readText(LEGACY_DIR + '/' + f);
-    if (t && await writeText(CFG_DIR + '/' + f, t)) done.push(f);
-  }
-  try { await Tools.Files.copy(LEGACY_DIR + '/sprites', CFG_DIR + '/sprites', true); done.push('sprites'); } catch (e) { }
-  migrateInfo = 'migrated: ' + done.join(',');
-}
-// settings.json 读失败时不能当成「没有配置」再把默认值写回去（会盖掉用户的文件）：
-// 先记下状态，saveSettings() 遇到 read-error 直接拒绝写入
+// State files live in the Operit app-private directory, not the shared asset
+// directory. Legacy files are read-only migration sources; never overwrite them.
 const NOT_EXIST_RE = /not exist|no such file|enoent|不存在|not found/i;
-let settingsState = 'unloaded';        // loaded | absent | read-error: … | bad-json: …
-let settingsSaved = 'not yet';
-async function loadSettings() {
-  await ensureDir(CFG_DIR);
-  try { await migrateLegacy(); } catch (e) { migrateInfo = 'migrate error: ' + e; }
-  let user = {}, raw = '', err = '';
+let settingsState = 'unloaded', settingsSaved = 'not yet';
+let statsState = 'unloaded', statsSaved = 'not yet';
+let migrateInfo = '';
+const stateMigration = {}, migrationAttempted = {};
+function stateObject(raw) {
+  const o=JSON.parse(raw);
+  if(!o||typeof o!=='object'||Array.isArray(o))throw new Error('Expected JSON object');
+  return o;
+}
+async function privateRead(name) {
+  if(!hostReady&&!(await ensureHost()))throw new Error(hostError||'Native host unavailable');
+  const r=JSON.parse(String(Host.callStatic('readPrivateState',ctx,name)));
+  if(r.state!=='loaded'&&r.state!=='absent')throw new Error('Invalid private read response');
+  if(r.state==='loaded'&&typeof r.text!=='string')throw new Error('Invalid private state text');
+  return r;
+}
+async function privateWrite(name,raw,onlyIfAbsent) {
+  if(!hostReady&&!(await ensureHost()))throw new Error(hostError||'Native host unavailable');
+  const r=JSON.parse(String(Host.callStatic('writePrivateState',ctx,name,raw,!!onlyIfAbsent)));
+  if(r.state!=='saved'&&!(onlyIfAbsent&&r.state==='exists'))throw new Error('Invalid private write response');
+  return r.state;
+}
+async function legacyRead(name,oldest) {
+  const p=(oldest?LEGACY_DIR:CFG_DIR)+'/'+name;
   try {
-    const r = await Tools.Files.read(SETTINGS_PATH);
-    raw = typeof r === 'string' ? r : (r && r.content) || '';
-  } catch (e) { err = String(e); }
-  if (err) settingsState = NOT_EXIST_RE.test(err) ? 'absent' : 'read-error: ' + err;
-  else if (!raw) settingsState = 'absent';
-  else { try { user = JSON.parse(raw); settingsState = 'loaded'; } catch (e) { user = {}; settingsState = 'bad-json: ' + e; } }
-  settings = deepMerge(DEFAULTS, user);
+    const r=JSON.parse(String(Host.callStatic('readLegacyState',name,oldest)));
+    if(r.state==='loaded')return {raw:r.text,source:oldest?'com.clawd.desk':'clawd_pet'};
+  } catch(e) {}
+  try {
+    const r=await Tools.Files.read(p);
+    if(r&&r.success===false)throw new Error(String(r.error||r.message||'read failed'));
+    const raw=typeof r==='string'?r:(r&&r.content)||'';
+    if(raw)return {raw,source:oldest?'com.clawd.desk':'clawd_pet'};
+    return {error:'absent or unreadable'};
+  } catch(e) {return {error:NOT_EXIST_RE.test(String(e))?'absent or unreadable':String(e)};}
+}
+async function readState(name) {
+  let r;
+  try {r=await privateRead(name);}
+  catch(e){return {state:'read-error: '+String(e)};}
+  if(r.state==='absent'&&!migrationAttempted[name]){
+    migrationAttempted[name]=true;
+    const errors=[];
+    for(const oldest of [false,true]){
+      const old=await legacyRead(name,oldest);
+      if(!old.raw){errors.push((oldest?'oldest':'legacy')+': '+old.error);continue;}
+      try {stateObject(old.raw);}
+      catch(e){errors.push(old.source+': invalid JSON');continue;}
+      try {
+        const saved=await privateWrite(name,old.raw,true);
+        r=await privateRead(name);
+        stateMigration[name]=saved==='saved'?'migrated from '+old.source:'private state already exists';
+        // Preserve legacy sprite migration (best effort, no deletion).
+        if(saved==='saved'&&oldest&&name==='settings.json'){
+          try {await Tools.Files.copy(LEGACY_DIR+'/sprites',CFG_DIR+'/sprites',true);}catch(e){}
+        }
+      } catch(e){stateMigration[name]='migration failed: '+String(e);return {state:'read-error: '+String(e)};}
+      break;
+    }
+    if(!stateMigration[name])stateMigration[name]='no readable legacy data; originals left untouched ('+errors.join('; ')+')';
+    migrateInfo=Object.keys(stateMigration).map(k=>k+': '+stateMigration[k]).join(' | ');
+  }
+  if(r.state==='absent')return {state:'absent'};
+  try{return {state:'loaded',value:stateObject(r.text)};}
+  catch(e){return {state:'bad-json: '+String(e)};}
+}
+function stateBlocked(s){return s.indexOf('read-error')===0||s.indexOf('bad-json')===0;}
+async function writeState(name,value){
+  const key='private/'+name;
+  try {
+    await privateWrite(name,JSON.stringify(value,null,2),false);
+    delete writeFails[key];return true;
+  }catch(e){writeFails[key]=String(e);return false;}
+}
+async function loadSettings() {
+  const r=await readState('settings.json');
+  settingsState=r.state;
+  settings=deepMerge(DEFAULTS,r.value||{});
   return settings;
 }
 // ==================== 像素素材：首次运行（或升级）时从包里释放到 CFG_DIR/sprites ====================
@@ -491,9 +545,10 @@ async function ensureSprites(force) {
   if (fail.length || writeFails[dir + '/sprites.json'] || writeFails[dir + '/.pkgver']) spriteInfo += ' | 未落盘，改用内联素材';
 }
 async function saveSettings() {
-  if (settingsState.indexOf('read-error') === 0) { settingsSaved = 'blocked (' + settingsState + ')'; return false; }
-  const ok = await writeText(SETTINGS_PATH, JSON.stringify(settings, null, 2));
-  settingsSaved = ok ? 'ok' : 'fail: ' + (writeFails[SETTINGS_PATH] || 'unknown');
+  if (stateBlocked(settingsState)) { settingsSaved = 'blocked (' + settingsState + ')'; return false; }
+  const ok = await writeState('settings.json',settings);
+  settingsSaved = ok ? 'ok' : 'fail: ' + (writeFails['private/settings.json'] || 'unknown');
+  if(ok)settingsState='loaded';
   return ok;
 }
 
@@ -1593,7 +1648,6 @@ async function sendToChat(text) {
 }
 
 // ==================== 养成 ====================
-const STATS_PATH = CFG_DIR + '/stats.json';
 const LEVELS = [0, 30, 80, 160, 300, 500, 800, 1200];
 const LEVEL_NAMES = ['陌生蟹', '点头之交', '熟蟹', '好朋友', '老朋友', '挚友', '灵魂伙伴', '命中注定'];
 // 动作图鉴：need 为空 = 一开始就有
@@ -1631,14 +1685,21 @@ function normStats(s) {
   return o;
 }
 async function readStatsFile() {
-  const raw = await readText(STATS_PATH);
-  if (!raw) return null;
-  try { return JSON.parse(raw); } catch (e) { return null; }
+  const r=await readState('stats.json');
+  statsState=r.state;
+  return r.value||null;
+}
+async function saveStats() {
+  if(stateBlocked(statsState)){statsSaved='blocked ('+statsState+')';return false;}
+  const ok=await writeState('stats.json',stats);
+  statsSaved=ok?'ok':'fail: '+(writeFails['private/stats.json']||'unknown');
+  if(ok)statsState='loaded';
+  return ok;
 }
 async function loadStats() {
   const s = await readStatsFile();
   stats = normStats(s);
-  if (!s || !stats.unlocked.length) { stats.unlocked = computeUnlocked(); touchDay(); await writeText(STATS_PATH, JSON.stringify(stats)); }
+  if (!s || !stats.unlocked.length) { stats.unlocked = computeUnlocked(); touchDay(); await saveStats(); }
   return stats;
 }
 // 钩子可能跑在另一个 JS 环境里，各有一份内存。所以每次都以文件为准：读 → 改 → 立刻写，串行执行
@@ -1691,7 +1752,7 @@ function bump(kind, n) {
     if (!stats) { await loadStats(); }         // 钩子环境里可能还没加载过
     else if (d) adoptStats(d);
     applyBump(kind, n);
-    await writeText(STATS_PATH, JSON.stringify(stats));
+    await saveStats();
     lastStatsSync = Date.now();
   }).catch(function (e) { lastTickError = 'stats: ' + e; });
   return statsChain;
@@ -1947,14 +2008,14 @@ function onTick() {
 
 // ==================== 初始化 ====================
 async function init() {
-  initAt=Date.now(); initError=''; initStage='load_settings';
+  initAt=Date.now(); initError=''; initStage='load_native_host';
+  if(!(await ensureHost()))throw new Error(hostError);
+  initStage='load_settings';
   await loadSettings();
   initStage='ensure_sprites';
   try { await ensureSprites(); } catch (e) { spriteInfo = 'error: ' + e; }
   initStage='load_stats';
   try { await loadStats(); } catch (e) { lastTickError = 'stats: ' + e; }
-  initStage='load_native_host';
-  await ensureHost();
   initStage='check_pack_inbox';
   if(hostReady) await checkPackInbox();
   initStage='show_pet';
@@ -2031,7 +2092,8 @@ reg('status', async function () {
     sprReady: sprSrc ? !sprErr : null, sprSrc: sprSrc, sprErr: sprErr,
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
-    settingsState: settingsState, settingsSaved: settingsSaved, writeErr: writeFailsStr()
+    settingsState: settingsState, settingsSaved: settingsSaved, statsState:statsState, statsSaved:statsSaved,
+    storage:{backend:'app_private_java',migration:stateMigration}, writeErr: writeFailsStr()
   };
 });
 reg('get_config', async function () { return { ok: true, settings: settings }; });
@@ -2048,7 +2110,7 @@ reg('set_config', async function (p) {
   const previousWatch = settings.watch || {};
   settings = deepMerge(settings, p.patch || {});
   if (settings.watch.enabled === false || previousWatch.scope !== settings.watch.scope) { cancelNativeDshDone(); agentAttentionUntil=0; resetFallbackWatch(); setWork(null); }
-  await saveSettings();
+  const saved=await saveSettings();
   // 设置页改了标签提示词：同步环境变量镜像，和输入菜单开关保持一致
   const pl = (p.patch && p.patch.link) || null;
   if (pl && ('tagPrompt' in pl || 'tag' in pl)) {
@@ -2063,7 +2125,7 @@ reg('set_config', async function (p) {
     try { const html = await buildPetHtml(); pushConfig(); Host.callStatic('setPetHtml', ctx, html, 'file://' + CFG_DIR + '/'); } catch (e) { }
     setTimeout(resyncPet, 600);
   }
-  return { ok: true, settings: settings };
+  return { ok: true, settings: settings, persisted:saved, storageError:saved?'':settingsSaved };
 });
 reg('show', async function () {
   settings.pet.visible = true; await saveSettings();
@@ -2077,9 +2139,9 @@ reg('hide', async function () {
 reg('reload', async function () {
   hidePet();
   await sleep(300);
+  if(!(await ensureHost(true)))return {ok:false,error:hostError};
   await loadSettings();
   try { await ensureSprites(); } catch (e) { spriteInfo = 'error: ' + e; }
-  await ensureHost(true);
   if(hostReady) await checkPackInbox();
   if(settings.pet.visible===false)return {ok:true};
   return await showPet();
@@ -2118,8 +2180,8 @@ reg('bind_chat', async function (p) {
   } else {
     settings.chat.chatId = String(p.chatId || '');
   }
-  await saveSettings();
-  return { ok: true, chatId: settings.chat.chatId };
+  const saved=await saveSettings();
+  return { ok: true, chatId: settings.chat.chatId, persisted:saved, storageError:saved?'':settingsSaved };
 });
 reg('last_reply', async function () { return { ok: true, reply: lastReply }; });
 reg('test_filter', async function (p) {

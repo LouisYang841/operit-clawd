@@ -26,7 +26,7 @@
 |---|---|
 | Operit | **≥ 1.12.2**（需要 ToolPkg API 1.0.1 的运行态 Hook `registerChatRuntimeHook`） |
 | Android | 8.0+（minSdk 26），并授予悬浮窗权限 |
-| 文件访问 | 可选。没有 Shizuku / 文件工具时会退化为内联素材，功能不受影响 |
+| 文件访问 | 默认内置桌宠、配置与养成数据使用内联素材和应用私有存储，无需 Shizuku；外部宠物导入、档案文件导出等仍需文件访问权限 |
 
 低于 1.12.2 时，插件会自动退回 `registerToolLifecycleHook` 兼容层，而该层拿不到 `chatId` / 回合归属 / 完成信号，表现为：**桌面乱闪、静息时乱动、回复结束不庆祝、工具返回空**。这不是插件本身的问题，升级 Operit 即可（背景见 [AAswordman/Operit#1542](https://github.com/AAswordman/Operit/issues/1542)）。
 
@@ -34,7 +34,7 @@
 
 1. 下载 [Release](../../releases) 里的 `clawd_pet.toolpkg`，在 Operit 里导入（固定链接：[releases/latest/download/clawd_pet.toolpkg](../../releases/latest/download/clawd_pet.toolpkg)）。
 2. 授予悬浮窗权限。
-3. 第一次启动时，素材会释放到 `/sdcard/Download/Operit/plugins/clawd_pet/sprites/`。设置保存在同目录的 `settings.json`。
+3. 默认素材内联；原版素材仍可尝试释放到 `/sdcard/Download/Operit/plugins/clawd_pet/sprites/`。从 v1.0.12 起，`settings.json` 与 `stats.json` 存在 Operit 应用私有目录 `files/clawd_pet/`，不需要 Shizuku。首次读取各文件时优先使用私有数据，否则尝试从原外部目录或 `com.clawd.desk` 旧目录迁移有效 JSON。旧文件保留不动；若当时无法读取旧数据，会使用私有存储中的新数据，不会在之后自动覆盖已写入的私有数据。建议有旧数据要迁移的用户首次升级前先确保旧目录可读。
 
 > 这是 Operit 插件，不是独立 App，需要先装 [Operit](https://github.com/AAswordman/Operit)。
 
