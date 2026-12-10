@@ -663,14 +663,14 @@ function onChatRuntime(event, source) {
 
 // Agent semantics and pack playback are separate. DSH tiers use known live
 // conversations, never tool count; the fallback has no reliable subagent signal.
-let agentAttentionUntil=0;
+let agentAttentionUntil=0, nativeDshDoneTimer=null;
 function agentAttention() {
   if (!hostReady || busy || settings.watch.celebrate===false) return;
   const m=packMotion();
   let anim='happy', ms=m&&(m.autoReturn.attention||m.minDisplay.attention)||2200;
   const b=m&&m.attentionBonus;
   if(b&&b.anims.length&&Math.random()<b.chance){
-    const v=b.anims[Math.floor(Math.random()*b.anims.length)];anim=v.alias;ms=Math.max(ms,v.ms);
+    const v=b.anims[Math.floor(Math.random()*b.anims.length)];anim=v.alias;ms=Math.min(600000,Math.max(ms,v.ms));
   }
   agentAttentionUntil=Date.now()+ms;
   petPlay(anim,ms);
@@ -681,23 +681,36 @@ function agentTierWorking(n) {
   // The first tier and basic working action are equivalent in standard packs.
   return t?t.alias:'typing';
 }
+function cancelNativeDshDone(){
+  if(nativeDshDoneTimer)clearTimeout(nativeDshDoneTimer);
+  nativeDshDoneTimer=null;
+}
 function onDshNativeState(p) {
   const s=String(p.state||'');
-  if(s==='processing'||s==='connecting'||s==='processing_tool_result') setWorkSoft('think');
-  else if(s==='receiving'||s==='executing_tool'||s==='tool_progress'||s==='executing_plan'){
-    const n=Number(p.activeConversationCount)||1;
-    const name=agentTierWorking(n);
-    if(curWork==='think')setWork(name);else setWorkSoft(name);
-  }else if(s==='summarizing')setWork('sweeping');
-  else if(s==='error'){
-    setWork(null);const m=packMotion();petPlay('error',m.autoReturn.error||m.minDisplay.error||3200);
-  }else if(s==='completed'||s==='idle'||p.isActive===false){
+  if(s==='completed'||s==='idle'||p.isActive===false||s==='error'){
     const other=Array.isArray(p.activeChatIds)&&p.activeChatIds.some(id=>id!==p.chatId);
     if(other&&settings.watch.scope==='all')return;
     const was=curWork;setWork(null);
-    if(s==='completed'&&was)agentAttention();
-    if(pendingLink&&!agentAttentionUntil)flushLink();
+    if(s==='error'){
+      cancelNativeDshDone();
+      const m=packMotion();petPlay('error',m.autoReturn.error||m.minDisplay.error||3200);
+    }else if(s==='completed'&&was){
+      cancelNativeDshDone();
+      nativeDshDoneTimer=setTimeout(function(){
+        nativeDshDoneTimer=null;
+        if(!curWork&&settings.watch.enabled!==false&&packMotion())agentAttention();
+        if(pendingLink&&!agentAttentionUntil&&!curWork)flushLink();
+      },1500);
+    }else if(!nativeDshDoneTimer&&pendingLink&&!agentAttentionUntil)flushLink();
+    return;
   }
+  cancelNativeDshDone();
+  agentAttentionUntil=0;
+  if(s==='processing'||s==='connecting'||s==='processing_tool_result')setWorkSoft('think');
+  else if(s==='receiving'||s==='executing_tool'||s==='tool_progress'||s==='executing_plan'){
+    const n=Number(p.activeConversationCount)||1, name=agentTierWorking(n);
+    if(curWork==='think')setWork(name);else setWorkSoft(name);
+  }else if(s==='summarizing')setWork('sweeping');
 }
 
 // Independent compatibility reducer. Message completion is a candidate, not a
@@ -797,7 +810,7 @@ function isSelfTool(p){
 function matchingTool(p,terminal){
   const name=String(p.toolName||''), id=String(p.chatId||''), inv=String(p.invocationId||p.callId||'');
   const a=fallbackWatch.active;
-  if(inv){const i=a.findIndex(t=>t.inv===inv);if(i>=0)return i;}
+  if(inv){const i=a.findIndex(t=>t.inv===inv);return i>=0&&(!terminal||!a[i].terminalAt)?i:-1;}
   let candidates=a.map((t,i)=>({t,i})).filter(x=>x.t.tool===name&&(!id||!x.t.chatId||x.t.chatId===id));
   if(!candidates.length)return -1;
   if(terminal){const hit=candidates.find(x=>!x.t.terminalAt);return hit?hit.i:-1;}
@@ -829,18 +842,27 @@ function onToolLifecycleHook(event){
       if(!ids.length){watchInfo.noTurnTools=(watchInfo.noTurnTools||0)+1;traceWatch(name,'no_open_turn',p);return null;}
       const inv=String(p.invocationId||p.callId||'');
       if(inv&&fallbackWatch.active.some(t=>t.inv===inv)){traceWatch(name,'duplicate_invocation',p);return null;}
-      ids.forEach(id=>{const t=fallbackWatch.turns[id];t.candidateAt=0;t.lastAt=now;});
+      ids.forEach(id=>{
+        const t=fallbackWatch.turns[id];
+        // The legacy hook has no reliable ordering/correlation across bridges.
+        // A scoped new start can cancel the candidate; an unscoped one may
+        // just be a background task, so keep the candidate and wait to drain.
+        if(chatId && t.candidateAt){t.candidateAt=0;watchInfo.cancelledCandidates=(watchInfo.cancelledCandidates||0)+1;}
+        else if(t.candidateAt)watchInfo.heldCandidates=(watchInfo.heldCandidates||0)+1;
+        t.lastAt=now;
+      });
       fallbackWatch.active.push({tool,chatId,inv,turnIds:ids,at:now,terminalAt:0});
       if(!chatId)watchInfo.inferredTools=(watchInfo.inferredTools||0)+1;
       recordFallback('tool_lifecycle','executing_tool',p);traceWatch(name,chatId?'scoped':'inferred_from_open_turn',p);
     }else{
       const isFinish=name==='tool_execution_finished';
+      if(!isFinish&&(p.invocationId||p.callId)&&fallbackWatch.active.some(t=>t.inv===String(p.invocationId||p.callId)&&t.terminalAt)){traceWatch(name,'duplicate_terminal',p);return null;}
       // A late finished after result-only recovery must not consume a newer
       // same-name invocation. Prefer a matching terminal record when present.
       const i=matchingTool(p,!isFinish);
       const hit=i>=0?fallbackWatch.active[i]:null;
       if(isFinish&&(!hit||!hit.terminalAt)){
-        const j=fallbackWatch.reaped.findIndex(t=>t.tool===tool&&(!chatId||!t.chatId||t.chatId===chatId)&&(!p.invocationId||t.inv===String(p.invocationId)));
+        const j=fallbackWatch.reaped.findIndex(t=>t.tool===tool&&(!chatId||!t.chatId||t.chatId===chatId)&&(!(p.invocationId||p.callId)||t.inv===String(p.invocationId||p.callId)));
         if(j>=0){fallbackWatch.reaped.splice(j,1);traceWatch(name,'late_finish_after_reap',p);return null;}
       }
       if(!hit){watchInfo.unmatchedEnds=(watchInfo.unmatchedEnds||0)+1;traceWatch(name,'unmatched_end',p);return null;}
@@ -1048,7 +1070,7 @@ function comboOverReply(segs, seq) {
 }
 function flushLink() {
   if (pendingLinkTimer) { clearTimeout(pendingLinkTimer); pendingLinkTimer = null; }
-  if (curWork || Date.now()<agentAttentionUntil) return false; // keep active work and completion animation intact
+  if (curWork || nativeDshDoneTimer || Date.now()<agentAttentionUntil) return false; // keep active work and completion animation intact
   const r = pendingLink; pendingLink = null;
   if (!r || !hostReady) return false;
   const L = settings.link || {};
@@ -1732,7 +1754,7 @@ function showStatusCard() {
   speech.timer = setTimeout(closeSpeech, 7000);
 }
 function flushCheer() {
-  if (!pendingCheer.length || busy || curWork || speech.current || pendingLink || Date.now()<agentAttentionUntil) return;
+  if (!pendingCheer.length || busy || curWork || speech.current || pendingLink || nativeDshDoneTimer || Date.now()<agentAttentionUntil) return;
   if (Date.now() - lastLinkAt < 4000) return;
   const t = pendingCheer.join('\n'); pendingCheer = [];
   sayText(t, { anim: 'double_jump' });
@@ -2004,7 +2026,7 @@ reg('set_config', async function (p) {
   const before = pageCfg();
   const previousWatch = settings.watch || {};
   settings = deepMerge(settings, p.patch || {});
-  if (settings.watch.enabled === false || previousWatch.scope !== settings.watch.scope) { resetFallbackWatch(); setWork(null); }
+  if (settings.watch.enabled === false || previousWatch.scope !== settings.watch.scope) { cancelNativeDshDone(); agentAttentionUntil=0; resetFallbackWatch(); setWork(null); }
   await saveSettings();
   // 设置页改了标签提示词：同步环境变量镜像，和输入菜单开关保持一致
   const pl = (p.patch && p.patch.link) || null;

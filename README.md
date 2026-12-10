@@ -41,7 +41,7 @@
 
 - v1.0.6：工作态优先于一次性动画，重复推送不会重启动画。原生宿主保存目标状态，每 1.5 秒幂等同步页面并记录异步回执。`clawd_status.pageWorkSync` 提供 `desired`、`page.work`、`page.cur`、`page.expected`、`page.renderStatus`、`pageAt`，用于区分调度、桥接及素材绘制问题。兼容旧 DEX 时无页面回执，建议彻底重启 Operit 后再诊断。
 
-- v1.0.7：DSH Go 动画直接读取 `states`、`tiers`、`timings`、`idlePool` 和完成奖励；兼容模式独立使用 thinking/working/attention，不按工具名或调用数猜测复杂动作。缺少 chatId 的工具仅在全部对话模式且已观察到用户回合时跟随，仍可能混入后台工具。保存完成候选，即使有活动工具；等待结束并进行 1.5 秒防重入确认。没有完成消息时不会凭静默庆祝。结果已返回但缺少 finished 的记录 2 秒后回收；长时间无结果的异常工具 10 分钟后静默回收，无活动工具且无完成的回合 5 分钟后静默回收。兼容完成仍不能保证是真正的 Agent 回合结束。
+- v1.0.7：DSH Go 动画直接读取 `states`、`tiers`、`timings`、`idlePool` 和完成奖励；兼容模式独立使用 thinking/working/attention，不按工具名或调用数猜测复杂动作。缺少 chatId 的工具仅在全部对话模式且已观察到用户回合时跟随，仍可能混入后台工具。保存完成候选，即使有活动工具；等待结束并进行 1.5 秒防重入确认。有归属的新工具可取消候选，无归属工具只延后确认，不删除已收到的完成信号。没有完成消息时不会凭静默庆祝。结果已返回但缺少 finished 的记录 2 秒后回收；长时间无结果的异常工具 10 分钟后静默回收，无活动工具且无完成的回合 5 分钟后静默回收。兼容完成仍不能保证是真正的 Agent 回合结束。
 - `watch.recentEvents` 记录最近 100 条精简事件及忽略原因（不记录正文、参数或结果内容）；`watch.noTurnTools`、`watch.inferredTools`、`watch.resultReaped`、`watch.staleTools`、`watch.unmatchedEnds` 帮助检查误触发与泄漏；`pageWorkSync.page.animation` 显示素材实际动画名。DSH 原始映射参考 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go/blob/main/app/assets/pets/whale-girl/pack.json) 与 [pet_mood.dart](https://github.com/ccch1mneyyy/dsh-Go/blob/main/app/lib/pets/pet_mood.dart)。真机效果需复测。
 
 ## 更换宠物包
