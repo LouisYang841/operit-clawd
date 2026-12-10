@@ -48,10 +48,8 @@ def strip_decl(src, decl):
     return src[:i] + src[j + 1:]
 
 
-def build(src, data):
+def build(src, data, cfg):
     body = strip_decl(strip_decl(src, DECL), CFG_DECL)
-    with open(os.path.join(SPR_DIR, 'sprites.json'), encoding='utf-8') as f:
-        cfg = json.load(f)
 
     if FN_ANCHOR not in body:
         raise SystemExit('ERROR: anchor "%s" not found' % FN_ANCHOR)
@@ -66,22 +64,43 @@ def build(src, data):
     )
 
 
+def extract(src):
+    """取出 main.js 里已内联的 SPR_DATA / SPR_CFG（用于语义比较）。"""
+    got = {}
+    for line in src.split('\n'):
+        for decl, key in ((DECL, 'spr'), (CFG_DECL, 'cfg')):
+            if line.startswith(decl):
+                if key in got:
+                    raise SystemExit('ERROR: duplicated %s declaration' % key)
+                got[key] = json.loads(line[len(decl):].strip().rstrip(';'))
+    return got
+
+
 def main():
     check = '--check' in sys.argv[1:]
 
     with open(MAIN_JS, encoding='utf-8') as f:
         src = f.read()
+    with open(os.path.join(SPR_DIR, 'sprites.json'), encoding='utf-8') as f:
+        cfg = json.load(f)
 
     data = sprite_data()
-    patched = build(src, data)
 
     if check:
-        if patched != src:
-            print('main.js 与 sprites/ 不同步，请运行: python3 tools/inline-sprites.py')
+        # 语义比较：2 与 2.0 这类序列化差异不算不同步
+        got = extract(src)
+        problems = []
+        if got.get('spr') != data:
+            problems.append('SPR_DATA 与 sprites/*.png 不一致')
+        if got.get('cfg') != cfg:
+            problems.append('SPR_CFG 与 sprites/sprites.json 不一致')
+        if problems:
+            print('main.js 与 sprites/ 不同步：%s\n请运行: python3 tools/inline-sprites.py' % '；'.join(problems))
             return 1
         print('ok: %d sprites inlined, in sync' % len(data))
         return 0
 
+    patched = build(src, data, cfg)
     if patched == src:
         print('already up to date (%d sprites)' % len(data))
         return 0

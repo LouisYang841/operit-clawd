@@ -19,12 +19,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # 不用 android-actions/setup-android@v3：它内部会执行 `sdkmanager tools`，
+      # 而 'tools' 包已从 SDK 仓库移除（Failed to find package 'tools'）→ 必定 failure。
+      # ubuntu-24.04 runner 镜像自带 cmdline-tools，直接用即可。
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -d "$SDK" || { echo "::error::Android SDK not found at $SDK"; exit 1; }
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          BIN=$(dirname "$(find "$SDK/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | sort -V | tail -1)")
+          test -x "$BIN/sdkmanager" || { echo "::error::sdkmanager not found under $SDK/cmdline-tools"; ls -R "$SDK/cmdline-tools" | head -50; exit 1; }
+          echo "$BIN" >> "$GITHUB_PATH"
+          echo "using $BIN/sdkmanager"
       - name: Install build dependencies
         run: |
           python3 -m pip install Pillow==11.3.0
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+          ls "$ANDROID_HOME/platforms/android-35/android.jar" "$ANDROID_HOME/build-tools/35.0.0/d8"
+      - name: Verify sources
+        run: |
+          node --check clawd_pet/main.js
+          python3 tools/inline-sprites.py --check
       - name: Build native host and package
         run: bash tools/build-toolpkg.sh
       - uses: actions/upload-artifact@v4
