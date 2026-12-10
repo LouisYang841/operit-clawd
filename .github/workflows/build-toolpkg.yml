@@ -64,12 +64,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: clawd_pet-toolpkg
+      # 注意顺序：checkout 默认会 git clean 掉未跟踪文件，先 checkout 再下载 artifact
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clawd_pet-toolpkg
       - name: Check tag matches manifest version
         env:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
