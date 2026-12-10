@@ -40,7 +40,7 @@
 
 不必改主控 JS，也不必把鲸娘图集上传到自己的仓库。构建脚本优先读取仓库根目录的 `default-pet/`；不存在该目录时才读取固定版本的鲸娘子模块。
 
-1. Fork 本仓库，务必包含 `feat/universal-petpacks` 开发分支（若 GitHub 仅复制默认分支，请取消仅复制默认分支的选项）。切换到该分支。
+1. Fork 本仓库，使用默认的 `main` 分支即可（也可使用 `feat/universal-petpacks` 开发分支）。
 2. 在仓库根目录新建 `default-pet/`，解压自己的素材包至该目录。例如 Codex：
 
 ```text
