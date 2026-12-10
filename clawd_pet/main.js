@@ -262,6 +262,7 @@ function setWork(name) {
   if (name === curWork && name) return;
   curWork = name || null;
   workSince = curWork ? Date.now() : 0;
+  watchInfo.transitions = (watchInfo.transitions || []).concat([{at:Date.now(),work:curWork,source:watchInfo.last && watchInfo.last.source}]).slice(-24);
   if (hostReady) evalPet('window.clawdWork&&window.clawdWork(' + JSON.stringify(curWork) + ')');
 }
 // 带最短停留的切换：同一个动作至少播 minDwellMs，避免状态来回闪
@@ -326,7 +327,7 @@ function onChatRuntime(event, source) {
         break;
       case 'executing_tool': case 'tool_progress':
         const workAnim = loopAnim || (W.toolDetail !== false ? toolAnim(p.toolName) : 'typing');
-        if (source === 'tool_lifecycle') setWork(workAnim); else setWorkSoft(workAnim);
+        setWorkSoft(workAnim);
         break;
       case 'summarizing': setWork('sweeping'); break;
       case 'executing_plan': setWork('building'); break;
@@ -353,97 +354,142 @@ function onChatRuntime(event, source) {
   } catch (e) { lastTickError = 'runtime: ' + e; }
 }
 
-// Compatibility mode is deliberately less precise than the native chat-runtime hook.
-// Tool lifecycle payloads can omit chatId; never attribute an unscoped tool to a bound chat.
+// Compatibility mode: actual tool execution plus clearly labelled message-based estimates.
+// No chatId in the legacy tool payload: never assign such tools to a bound conversation.
 let toolLifecycleHookStatus = 'not_registered';
-let fallbackWatch = { chatId: '', userKey: '', toolCount: 0, active: Object.create(null), seq: 0 };
+let fallbackWatch = { turns: Object.create(null), active: [], seenUsers: [], timer: null, seq: 0 };
 function fallbackEnabled() {
   return !!settings && !!settings.watch && settings.watch.enabled !== false && watchInfo.nativeEvents === 0;
 }
 function fallbackScope(chatId) {
   return settings.watch.scope === 'all' || (!!chatId && !!settings.chat && chatId === settings.chat.chatId);
 }
-function fallbackActiveCount() {
-  return Object.keys(fallbackWatch.active).reduce(function (n, k) { return n + fallbackWatch.active[k]; }, 0);
+function fallbackActiveCount() { return fallbackWatch.active.length; }
+function cancelFallbackTimer() {
+  if (fallbackWatch.timer) clearTimeout(fallbackWatch.timer);
+  fallbackWatch.timer = null;
+  fallbackWatch.seq++;
 }
 function resetFallbackWatch() {
-  fallbackWatch.chatId = '';
-  fallbackWatch.toolCount = 0;
-  fallbackWatch.active = Object.create(null);
-  fallbackWatch.seq++;
+  cancelFallbackTimer();
+  fallbackWatch.turns = Object.create(null);
+  fallbackWatch.active = [];
+  watchInfo.activeTools = 0;
 }
 function fallbackState(source, state, chatId, tool) {
   watchInfo.fallbackEvents++;
+  watchInfo.activeTools = fallbackActiveCount();
   onChatRuntime({eventPayload:{state:state,chatId:chatId||'',toolName:tool||'',
-    currentTurnToolInvocationCount:fallbackWatch.toolCount}},source);
+    currentTurnToolInvocationCount:fallbackActiveCount()}},source);
+}
+function fallbackSchedule(ms, fn) {
+  cancelFallbackTimer();
+  const seq = fallbackWatch.seq;
+  fallbackWatch.timer = setTimeout(function () {
+    fallbackWatch.timer = null;
+    if (fallbackEnabled() && fallbackWatch.seq === seq) fn();
+  },ms);
+}
+function fallbackRefresh() {
+  cancelFallbackTimer();
+  if (!fallbackEnabled()) return;
+  const active = fallbackWatch.active;
+  watchInfo.activeTools = active.length;
+  if (active.length) {
+    const t = active[active.length-1];
+    fallbackState('tool_lifecycle','executing_tool',t.chatId,t.tool);
+    return;
+  }
+  const now = Date.now();
+  const ids = Object.keys(fallbackWatch.turns).filter(id => fallbackScope(id));
+  // A persisted assistant message may be intermediate. Require a quiet interval
+  // and cancel this candidate if a new tool starts. Never call a timeout a success.
+  if (ids.length && ids.every(id => fallbackWatch.turns[id].candidateAt > 0)) {
+    const newest = Math.max.apply(null,ids.map(id => fallbackWatch.turns[id].candidateAt));
+    const delay = Math.max(0,3000-(now-newest),((settings.watch.minDwellMs|0)||1500)-(now-workSince));
+    fallbackSchedule(delay,function () {
+      const last = ids[ids.length-1];
+      if (!fallbackActiveCount() && ids.every(id => fallbackWatch.turns[id] && fallbackWatch.turns[id].candidateAt > 0)) {
+        fallbackState('chat_message','completed',last);
+        resetFallbackWatch();
+      }
+    });
+    return;
+  }
+  if (ids.length) {
+    // A user message was actually observed; tools have finished but the turn has
+    // not been observed to finish. Keep thinking until a candidate or watchdog.
+    fallbackState('chat_message','processing',ids[ids.length-1]);
+    return;
+  }
+  // No observed user turn: keep the last visible action briefly across tool gaps.
+  // Do not invent a completion or claim to know what an unidentified chat is doing.
+  fallbackSchedule(Math.max(4000,((settings.watch.minDwellMs|0)||1500)-(now-workSince)),function () {
+    if (!fallbackActiveCount()) {
+      setWork(null);
+      resetFallbackWatch();
+      if (pendingLink) flushLink();
+    }
+  });
 }
 function onFallbackChatMessage(event) {
   if (!fallbackEnabled()) return;
   const p = (event && (event.eventPayload || event.payload)) || {};
   const name = String(event && (event.eventName || event.event) || '');
   if (name !== 'message_persisted' || !p.chatId || !fallbackScope(p.chatId)) return;
-  const sender = String(p.sender || '').toLowerCase();
+  const id=String(p.chatId), sender=String(p.sender||'').toLowerCase();
   if (sender === 'user') {
-    const key = p.chatId + ':' + String(p.timestamp || '');
-    if (fallbackWatch.userKey === key) return;
-    fallbackWatch.userKey = key;
-    if (fallbackWatch.chatId !== p.chatId || !curWork) {
-      resetFallbackWatch();
-      fallbackWatch.chatId = p.chatId;
-      fallbackState('chat_message', 'processing', p.chatId);
-    } else {
-      fallbackWatch.toolCount = 0;
-      fallbackState('chat_message', 'processing', p.chatId);
-    }
-  } else if ((sender === 'ai' || sender === 'assistant') && Number(p.completedAt) > 0 &&
-             fallbackWatch.chatId === p.chatId && fallbackActiveCount() === 0) {
-    // Persisted, completed AI message is a best-effort turn-completion signal, not a runtime event.
-    fallbackState('chat_message', 'completed', p.chatId);
-    resetFallbackWatch();
+    const key=id+':'+String(p.timestamp||'');
+    if (fallbackWatch.seenUsers.indexOf(key)>=0) return;
+    fallbackWatch.seenUsers.push(key);
+    if (fallbackWatch.seenUsers.length>32) fallbackWatch.seenUsers.shift();
+    fallbackWatch.turns[id]={startedAt:Date.now(), userTimestamp:Number(p.timestamp)||0,candidateAt:0};
+    lastRuntimeAt=Date.now();
+    fallbackRefresh();
+  } else if ((sender==='ai'||sender==='assistant') && Number(p.completedAt)>0 && fallbackWatch.turns[id]) {
+    const turn=fallbackWatch.turns[id];
+    if (turn.userTimestamp && Number(p.timestamp)>0 && Number(p.timestamp)<turn.userTimestamp) return;
+    // Ignore messages during active work: the API cannot tell final vs intermediate.
+    if (fallbackActiveCount()) return;
+    turn.candidateAt=Date.now();
+    lastRuntimeAt=Date.now();
+    fallbackRefresh();
   }
 }
 function onToolLifecycleHook(event) {
-  // This hook is also called synchronously for interception. Never modify or block a tool.
   const name = String(event && (event.eventName || event.event) || '');
   if (name === 'tool_call_intercept') return {action:'allow'};
   try {
     if (!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name)) return {ok:true};
     watchInfo.toolEvents++;
-    if (!fallbackEnabled()) return {ok:true};
     const p = (event && (event.eventPayload || event.payload)) || {};
-    const tool = String(p.toolName || '');
-    watchInfo.lastTool = { at:Date.now(), event:name, tool:tool, chatId:p.chatId || '' };
-    if (!tool || /^(?:clawd(?:[._:/-]|$)|clawd_pet(?:[._:/-]|$))/i.test(tool)) return {ok:true};
-    if (!fallbackScope(p.chatId)) { watchInfo.unscopedTools++; return {ok:true}; }
-    const active = fallbackWatch.active;
+    const tool = String(p.toolName || ''), chatId = String(p.chatId || '');
+    watchInfo.lastTool = { at:Date.now(), event:name, tool:tool, chatId:chatId };
+    if (!fallbackEnabled() || !tool || /^(?:clawd(?:[._:/-]|$)|clawd_pet(?:[._:/-]|$))/i.test(tool)) return {ok:true};
+    if (!fallbackScope(chatId)) { watchInfo.unscopedTools++; return {ok:true}; }
+    const active=fallbackWatch.active;
     if (name === 'tool_execution_started') {
-      fallbackWatch.seq++;
-      active[tool] = (active[tool] || 0) + 1;
-      fallbackWatch.toolCount++;
-      fallbackState('tool_lifecycle','executing_tool',p.chatId || '',tool);
-    } else if (active[tool]) {
-      lastRuntimeAt = Date.now();
-      if (name === 'tool_execution_error' || (name === 'tool_execution_result' && p.success === false)) {
-        // A failed tool does not mean the whole agent turn failed.
-        if (hostReady) petPlay('error', 1500);
-      } else if (name === 'tool_execution_finished') {
-        if (--active[tool] <= 0) delete active[tool];
-        if (!fallbackActiveCount()) {
-          if (fallbackWatch.chatId) {
-            setWorkSoft('think');
-          } else {
-            const seq = ++fallbackWatch.seq;
-            const dwell = (settings.watch.minDwellMs | 0) || 1500;
-            setTimeout(function () {
-              if (fallbackEnabled() && fallbackWatch.seq === seq && !fallbackActiveCount() && !fallbackWatch.chatId) {
-                setWork(null); resetFallbackWatch();
-              }
-            }, Math.max(0,dwell-(Date.now()-workSince)));
-          }
-        }
+      // A new tool invalidates any tentative completion in its chat; unknown
+      // chatId invalidates all candidates conservatively.
+      Object.keys(fallbackWatch.turns).forEach(id => {
+        if (!chatId || id===chatId) fallbackWatch.turns[id].candidateAt=0;
+      });
+      active.push({tool:tool,chatId:chatId,at:Date.now()});
+      lastRuntimeAt=Date.now();
+      fallbackRefresh();
+    } else {
+      const i=active.findIndex(t=>t.tool===tool && t.chatId===chatId);
+      if (i<0) return {ok:true};
+      lastRuntimeAt=Date.now();
+      if (name==='tool_execution_error' || (name==='tool_execution_result' && p.success===false)) {
+        // A failed tool is not a failed agent turn. Record it, don't flash a false terminal state.
+        watchInfo.lastToolFailure={at:Date.now(),tool:tool,chatId:chatId};
+      } else if (name==='tool_execution_finished') {
+        active.splice(i,1);
+        fallbackRefresh();
       }
     }
-  } catch (e) { watchInfo.fallbackError = String(e); }
+  } catch(e) { watchInfo.fallbackError=String(e); }
   return {ok:true};
 }
 
@@ -604,6 +650,7 @@ function comboOverReply(segs, seq) {
 }
 function flushLink() {
   if (pendingLinkTimer) { clearTimeout(pendingLinkTimer); pendingLinkTimer = null; }
+  if (curWork) return false; // do not let an intermediate message interrupt active work
   const r = pendingLink; pendingLink = null;
   if (!r || !hostReady) return false;
   const L = settings.link || {};
@@ -1430,10 +1477,12 @@ reg('status', async function () {
     speaking: speech.current, queue: speech.queue.length,
     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
     work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
-    runtimeHookStatus: runtimeHookStatus, toolLifecycleHookStatus: toolLifecycleHookStatus,
+    runtimeHookStatus: watchInfo.nativeEvents ? 'observed' : runtimeHookStatus !== 'not_registered' ? runtimeHookStatus : typeof ToolPkg.registerChatRuntimeHook !== 'function' ? 'unavailable_in_this_context' : 'registration_not_observed_in_this_context',
+    toolLifecycleHookStatus: watchInfo.toolEvents ? 'observed' : toolLifecycleHookStatus !== 'not_registered' ? toolLifecycleHookStatus : 'registration_not_observed_in_this_context',
+    hookRegistrationLocal: {runtime:runtimeHookStatus,tool:toolLifecycleHookStatus},
     runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
     toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
-    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'completed AI message is approximate' }
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'completed AI message plus quiet interval is approximate', busyMetric: watchInfo.nativeEvents ? 'turn_total' : 'concurrent_tools', activeTools:fallbackActiveCount() }
   };
 });
 reg('get_config', async function () { return { ok: true, settings: settings }; });
@@ -1447,7 +1496,9 @@ reg('archive', async function () {
 reg('set_config', async function (p) {
   const pageCfg = function () { return JSON.stringify([settings.pet, settings.idle]); };
   const before = pageCfg();
+  const previousWatch = settings.watch || {};
   settings = deepMerge(settings, p.patch || {});
+  if (settings.watch.enabled === false || previousWatch.scope !== settings.watch.scope) { resetFallbackWatch(); setWork(null); }
   await saveSettings();
   // 设置页改了标签提示词：同步环境变量镜像，和输入菜单开关保持一致
   const pl = (p.patch && p.patch.link) || null;
