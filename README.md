@@ -1,6 +1,6 @@
 # 🦀 ClawdPet · operit-clawd
 
-[Operit](https://github.com/AAswordman/Operit) 的像素桌宠插件：住在屏幕上的小螃蟹 Clawd。它会贴着屏幕边缘探头，你双击它就能聊天；AI 干活的时候，它会跟着思考、敲键盘、调工具。
+[Operit](https://github.com/AAswordman/Operit) 的像素桌宠插件：默认内置鲸鱼娘（溟月），保留原版小螃蟹 Clawd，并支持导入自定义宠物包。它会贴着屏幕边缘探头，你双击它就能聊天；AI 干活的时候，它会跟着思考、敲键盘、调工具。
 
 ![showcase](docs/clawd_showcase.gif)
 
@@ -28,6 +28,64 @@
 
 > 这是 Operit 插件，不是独立 App，需要先装 [Operit](https://github.com/AAswordman/Operit)。
 
+## 更换宠物包
+
+### 已安装插件的用户（无需 Fork）
+
+1. 准备 DSH Go schema 1（`pack.json` + PNG）或 Codex V1/V2（`pet.json` + PNG/WebP 图集）宠物包 ZIP。清单和图片须在 ZIP 根目录，或同一个一级子目录中。
+2. 将 ZIP 命名为 `pet-import.zip`，放入 `/sdcard/Download/Operit/plugins/clawd_pet/`，重新启动插件导入。导入成功后会自动选择新宠物。
+3. 如需切换，在同一目录建立 `pet-select.txt`，写入已导入包的 SHA-256 ID（见 `petpacks/` 子目录名）、`default`（内置宠物）或 `clawd`（原版螃蟹），重启插件。成功处理后请求文件会被删除。导入/切换依赖文件访问权限；内置宠物不需要 Shizuku 提供素材文件访问。
+
+### Fork 开发者：替换随 ToolPkg 发布的默认宠物
+
+不必改主控 JS，也不必把鲸娘图集上传到自己的仓库。构建脚本优先读取仓库根目录的 `default-pet/`；不存在该目录时才读取固定版本的鲸娘子模块。
+
+1. Fork 本仓库，务必包含 `feat/universal-petpacks` 开发分支（若 GitHub 仅复制默认分支，请取消仅复制默认分支的选项）。切换到该分支。
+2. 在仓库根目录新建 `default-pet/`，解压自己的素材包至该目录。例如 Codex：
+
+```text
+default-pet/
+├── pet.json
+├── spritesheet.png
+├── attribution.json
+├── LICENSE.txt
+└── NOTICE.md
+```
+
+DSH Go 则使用 `pack.json` 和清单中 `animations.*.sheet` 引用的所有 PNG。不要再套一层目录。Codex 也可使用 WebP；文件名应与清单中的 `spritesheetPath` 一致。
+
+| 格式 | 清单及素材要求 |
+|---|---|
+| DSH Go | `pack.json` schema 1，保留原 canvas、contentBox、animations、states.idle 等字段，引用同目录 PNG；允许 69×66 等非正方形帧 |
+| Codex V1 | `pet.json`，标准 8 列 × 9 行、192×208 每帧；自定义 grid 需要对应 frame 和 animations |
+| Codex V2 | `pet.json`，spriteVersionNumber=2，标准 8 列 × 11 行、192×208 每帧（1536×2288 图集）；不支持自定义 grid |
+| ClawdPet 原生 | 如要改原版备用皮肤，替换 `clawd_pet/sprites/` 中的横排 PNG 和 `sprites.json`，保持原动作名及统一帧大小；非 32×32 时在 `sprites.json` 中增加 `_canvas` 的 width、height，运行 `python3 tools/inline-sprites.py` 同步内联素材 |
+
+3. 创建 `attribution.json`，填写真实作者、许可和来源（以下仅为占位示例）：
+
+```json
+{
+  "author": "素材作者",
+  "license": "素材的实际许可证",
+  "source": "素材原始发布地址"
+}
+```
+
+将素材的原始许可文件及完整署名/修改说明分别放入 `LICENSE.txt`、`NOTICE.md`。确认有权重新分发；代码 AGPL-3.0 不会自动改变美术素材的许可。构建会将这些说明一起打进安装包。
+4. 提交 `default-pet/` 并推送到自己的 Fork。进入 **Actions → Build ToolPkg**（Fork 如提示禁用工作流，请先启用），打开对应构建记录，在 Artifacts 下载 `clawd_pet-toolpkg`，解压得到 `clawd_pet.toolpkg`，在 Operit 导入。构建成功前不会有可下载成品。
+
+如果要引用第三方 Git 仓库而非重复提交素材，可使用 Git 子模块并固定到确切 commit，例如将只含宠物包文件的仓库作为 `default-pet/` 子模块。确保该仓库可被 Actions 读取，并且包含以上清单、图片及三个署名/许可文件。不要在构建中运行素材仓库提供的脚本。
+
+本地构建（JDK 17、Android SDK platform 35 / build-tools 35.0.0、Python 3）：
+
+```bash
+git submodule update --init --recursive
+python3 -m pip install Pillow==11.3.0
+bash tools/build-toolpkg.sh
+```
+
+产物位于 `dist/clawd_pet.toolpkg`。构建时素材会被内联，不需要用户安装后联网下载；某些格式的非标准扩展行为由 ClawdPet 的状态调度替代。若要恢复默认鲸娘，删除自定义 `default-pet/` 后重新构建即可。更多信息见 [素材来源和构建](docs/whale-assets.md)。
+
 ## 可用动作（`anim`）
 
 `happy love shy dizzy annoyed error notify look reading yawn doze bubble coffee headphones sleep think typing juggling ultrathink building debugger wizard outlaw surf toast jelly talk spin walk wave`
@@ -51,6 +109,6 @@ cd clawd_pet/native-src && ./build.sh   # 需要 openjdk-17、android.jar(API 26
 
 ## 协议
 
-[AGPL-3.0](LICENSE)。代码和像素素材都用这个协议。
+[AGPL-3.0](LICENSE)。代码与原版 Clawd 像素素材使用此协议；内置鲸鱼娘衍生动画采用 CC BY-NC-SA 4.0，分发须遵守非商业使用、署名与相同方式共享要求。自定义宠物素材遵守其各自的许可。详见 [素材来源和构建](docs/whale-assets.md)。
 
 作者：[@watersalt0305](https://github.com/watersalt0305)（Mishio）& Claude

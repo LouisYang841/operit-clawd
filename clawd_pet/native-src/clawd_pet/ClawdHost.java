@@ -54,8 +54,8 @@ public final class ClawdHost {
     public static final String TAG_BUBBLE = "clawd_bubble";
 
     // 有效触摸范围：只有按在 Clawd 身体上才算（画布比例 l,t,r,b）
-    private static final float[] HIT_FREE = {0.19f, 0.28f, 0.81f, 0.72f};   // 自由模式：身体 8..24 x 11..21（/32）+ 余量
-    private static final float[] HIT_EDGE = {0.53f, 0.28f, 1.00f, 0.72f};   // 贴右边：身体 19..32；贴左边时镜像
+    private static float[] HIT_FREE = {0.19f, 0.28f, 0.81f, 0.72f};   // 自由模式：身体 8..24 x 11..21（/32）+ 余量
+    private static float[] HIT_EDGE = {0.53f, 0.28f, 1.00f, 0.72f};   // 贴右边：身体 19..32；贴左边时镜像
     private static float hitScale = 1f;
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -79,7 +79,30 @@ public final class ClawdHost {
     /** Clawd 脚底在画布中的位置；气泡放到下方时从这里开始 */
     private static float bubbleBottomRatio = 0.90f;
 
+    // sizeDp retains its existing meaning: width in dp.
     private static int sizePx = 300;
+    private static int heightPx = 300;
+    private static float canvasRatio = 1f;
+    private static int canvasHeightPx() {
+        return Math.max(1, Math.round(sizePx * canvasRatio));
+    }
+    public static void setCanvas(Context ctx, final int w, final int h,
+            final float fl, final float ft, final float fr, final float fb,
+            final float el, final float et, final float er, final float eb) {
+        UI.post(new Runnable() {
+            @Override public void run() {
+                canvasRatio = w > 0 && h > 0 ? Math.max(.125f, Math.min(8f, (float) h / w)) : 1f;
+                HIT_FREE = new float[]{fl,ft,fr,fb};
+                HIT_EDGE = new float[]{el,et,er,eb};
+                heightPx = canvasHeightPx();
+                if (petView != null && lp != null) {
+                    lp.height = heightPx;
+                    if ("mini".equals(mode)) enterMini(side, false); else clampFree();
+                    updatePet(); applyGestureExclusion(); layoutBubble();
+                }
+            }
+        });
+    }
     private static float density = 3f;
     private static float miniHide = 0.42f;
     private static float miniTrigger = 0.18f;
@@ -104,8 +127,11 @@ public final class ClawdHost {
     private static boolean dragging = false;
 
     private ClawdHost() {}
+    public static String preparePetPack(String root) throws Exception {
+        return PetPackArchive.prepare(root);
+    }
 
-    public static String version() { return "clawd-host-7"; }
+    public static String version() { return "clawd-host-9-petpacks"; }
 
     public static boolean canOverlay(Context ctx) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
@@ -156,12 +182,13 @@ public final class ClawdHost {
                 try {
                     density = appCtx.getResources().getDisplayMetrics().density;
                     sizePx = Math.round(sizeDp * density);
+                    heightPx = canvasHeightPx();
                     if (wm == null) wm = (WindowManager) appCtx.getSystemService(Context.WINDOW_SERVICE);
                     cleanupInfo = cleanupOrphans();
 
                     if (petView == null) {
                         petView = createPetView();
-                        lp = new WindowManager.LayoutParams(sizePx, sizePx, overlayType(),
+                        lp = new WindowManager.LayoutParams(sizePx, heightPx, overlayType(),
                                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -169,7 +196,7 @@ public final class ClawdHost {
                         lp.gravity = Gravity.TOP | Gravity.START;
                         lp.setTitle(TAG);
                         int[] sc = screen();
-                        lp.y = y >= 0 ? y : sc[1] / 2 - sizePx / 2;
+                        lp.y = y >= 0 ? y : sc[1] / 2 - heightPx / 2;
                         String sm = startMode == null ? "" : startMode;
                         if (x < 0 && sm.isEmpty()) sm = "mini:right";
                         if (sm.startsWith("mini:")) {
@@ -269,9 +296,10 @@ public final class ClawdHost {
                 bubbleMaxHeightDp = Math.max(100, Math.min(600, bubbleMaxHDp));
                 density = appCtx.getResources().getDisplayMetrics().density;
                 sizePx = Math.round(sizeDp * density);
+                    heightPx = canvasHeightPx();
                 if (petView != null && lp != null) {
                     lp.width = sizePx;
-                    lp.height = sizePx;
+                    lp.height = heightPx;
                     if ("mini".equals(mode)) enterMini(side, false); else clampFree();
                     updatePet();
                     applyGestureExclusion();
@@ -426,11 +454,11 @@ public final class ClawdHost {
         if (bx + w > sc[0] - margin) bx = sc[0] - margin - w;
 
         // 画布上方留了动画用的空白（思考泡泡、星星等），Clawd 本体头顶大约在一半高度
-        int top = lp.y + (int) (sizePx * bubbleTopRatio);
+        int top = lp.y + (int) (heightPx * bubbleTopRatio);
         int by = top - h;
         boolean below = false;
         if (by < dp(24)) {                          // 上面放不下：放到脚下
-            by = lp.y + (int) (sizePx * bubbleBottomRatio);
+            by = lp.y + (int) (heightPx * bubbleBottomRatio);
             below = true;
         }
         if (inputMode) {
@@ -485,6 +513,7 @@ public final class ClawdHost {
                 + ",\"x\":" + (lp == null ? -1 : lp.x)
                 + ",\"y\":" + (lp == null ? -1 : lp.y)
                 + ",\"size\":" + sizePx
+                + ",\"height\":" + heightPx
                 + ",\"hit\":\"" + (lp == null ? "" : hitRect().toShortString()) + "\""
                 + ",\"sw\":" + sc[0] + ",\"sh\":" + sc[1]
                 + ",\"mode\":\"" + mode + "\",\"side\":\"" + side + "\""
@@ -814,14 +843,14 @@ public final class ClawdHost {
     private static void clampFree() {
         int[] sc = screen();
         if (lp.x < 0) lp.x = 0;
-        if (lp.x > sc[0] - sizePx) lp.x = sc[0] - sizePx;
+        if (lp.x > Math.max(0,sc[0] - sizePx)) lp.x = Math.max(0,sc[0] - sizePx);
         clampY();
     }
 
     private static void clampY() {
         int[] sc = screen();
         if (lp.y < 0) lp.y = 0;
-        if (lp.y > sc[1] - sizePx) lp.y = sc[1] - sizePx;
+        if (lp.y > Math.max(0, sc[1] - heightPx)) lp.y = Math.max(0, sc[1] - heightPx);
     }
 
     private static void updatePet() {
@@ -845,7 +874,7 @@ public final class ClawdHost {
         if ("mini".equals(mode) && "left".equals(side)) { float nl = 1f - r; r = 1f - l; l = nl; }
         float cx = (l + r) / 2f, cy = (t + b) / 2f, hw = (r - l) / 2f * hitScale, hh = (b - t) / 2f * hitScale;
         l = Math.max(0f, cx - hw); r = Math.min(1f, cx + hw); t = Math.max(0f, cy - hh); b = Math.min(1f, cy + hh);
-        return new Rect(Math.round(l * sizePx), Math.round(t * sizePx), Math.round(r * sizePx), Math.round(b * sizePx));
+        return new Rect(Math.round(l * sizePx), Math.round(t * heightPx), Math.round(r * sizePx), Math.round(b * heightPx));
     }
 
     /** 触摸范围倍率：1 = 刚好盖住身体（带一点余量），越大越好点 */

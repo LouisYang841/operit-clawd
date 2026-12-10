@@ -24,20 +24,9 @@ MAIN_JS = os.path.join(PKG, 'main.js')
 SPR_DIR = os.path.join(PKG, 'sprites')
 
 DECL = 'const SPR_DATA = '
+CFG_DECL = 'const SPR_CFG = '
 FN_ANCHOR = 'async function buildSpr()'
 
-LIST_OLD = ("  let names = {};\n"
-            "  try { const r = await Tools.Files.list(dir); ((r && r.entries) || []).forEach("
-            "function (e) { names[e.name] = 1; }); } catch (e) { }\n")
-LIST_NEW = ("  let names = {}, fsOk = false;\n"
-            "  try { const r = await Tools.Files.list(dir); ((r && r.entries) || []).forEach("
-            "function (e) { names[e.name] = 1; }); fsOk = true; } catch (e) { }\n"
-            "  if (!fsOk || !Object.keys(names).length) {   // 文件工具不可用：退回内联素材\n"
-            "    for (const k in SPR_DATA) names[k + '.png'] = 1;\n"
-            "  }\n")
-
-SRC_OLD = "src: 'sprites/' + f + '.png?v=' + v"
-SRC_NEW = "src: (!fsOk && SPR_DATA[f]) ? SPR_DATA[f] : ('sprites/' + f + '.png?v=' + v)"
 
 
 def sprite_data():
@@ -50,9 +39,9 @@ def sprite_data():
     return data
 
 
-def strip_decl(src):
+def strip_decl(src, decl):
     """去掉已有的 SPR_DATA 声明，便于重新生成。"""
-    i = src.find(DECL)
+    i = src.find(decl)
     if i < 0:
         return src
     j = src.find('\n', i)
@@ -60,24 +49,19 @@ def strip_decl(src):
 
 
 def build(src, data):
-    body = strip_decl(src)
+    body = strip_decl(strip_decl(src, DECL), CFG_DECL)
+    with open(os.path.join(SPR_DIR, 'sprites.json'), encoding='utf-8') as f:
+        cfg = json.load(f)
 
     if FN_ANCHOR not in body:
         raise SystemExit('ERROR: anchor "%s" not found' % FN_ANCHOR)
 
-    if LIST_OLD in body:
-        body = body.replace(LIST_OLD, LIST_NEW, 1)
-    elif LIST_NEW not in body:
-        raise SystemExit('ERROR: Tools.Files.list anchor not found')
-
-    if SRC_OLD in body:
-        body = body.replace(SRC_OLD, SRC_NEW)
-    elif SRC_NEW not in body:
-        raise SystemExit('ERROR: src anchor not found')
+    if "fsOk = false; names = {};" not in body or "(!fsOk && SPR_DATA[f])" not in body:
+        raise SystemExit('ERROR: expected inline fallback runtime not found')
 
     return body.replace(
         FN_ANCHOR,
-        '%s%s;\n%s' % (DECL, json.dumps(data, sort_keys=True, separators=(',', ':')), FN_ANCHOR),
+        '%s%s;\n%s%s;\n%s' % (DECL, json.dumps(data, sort_keys=True, separators=(',', ':')), CFG_DECL, json.dumps(cfg, ensure_ascii=False, separators=(',', ':')), FN_ANCHOR),
         1,
     )
 

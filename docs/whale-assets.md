@@ -1,8 +1,7 @@
-# Default whale artwork (integration in progress)
+# Default pet artwork
 
-Git submodule: third_party/dsh-attention, pinned to 79af6b3036af95dc3499217a046c4503f7e3d505.
-Run `git submodule update --init -- third_party/dsh-attention` or enable submodule checkout in CI. GitHub source ZIPs omit submodule contents.
+The default fallback source is the Git submodule `third_party/dsh-attention`, pinned to `79af6b3036af95dc3499217a046c4503f7e3d505`. Clone with `--recurse-submodules` or run `git submodule update --init --recursive`. GitHub source ZIPs omit submodules.
 
-Planned bundled files from assets/pet: pet.json (Codex V2), spritesheet.png, LICENSE.txt and NOTICE.md. Do not copy upstream scripts or cursors. Keep upstream attribution and mark conversions. Artwork is CC BY-NC-SA 4.0, separate from AGPL-3.0 code; artwork-containing distributions must be noncommercial. Credits: 上善无形, ZipZipPipe, QYQCAMIAO, knight-dotcom9. See upstream notices for full provenance. No affiliation or endorsement implied.
+Forks can override this with a root `default-pet/` directory, containing one supported manifest, its referenced images, `attribution.json`, `LICENSE.txt` and `NOTICE.md`. See README. Build with `bash tools/build-toolpkg.sh` (JDK 17, Android SDK platform 35, build-tools 35.0.0, Python 3 and Pillow). CI generates `dist/clawd_pet.toolpkg`. Images are embedded once as data URIs; no network or external sprite file access is needed for the built-in artwork. The original crab can be selected with `clawd`.
 
-This change only establishes the dependency; default selection, offline fallback, packaging and CI are pending.
+The upstream whale artwork is declared CC BY-NC-SA 4.0, separate from AGPL-3.0 code. Whale artwork-containing distributions are restricted to noncommercial use. Credits: 上善无形, ZipZipPipe, QYQCAMIAO, knight-dotcom9. Original notices and integration details are included in `licenses/default-pet/` inside the package. Artwork bytes are unchanged; timing and state mappings are adapted. No affiliation or endorsement implied. Only pet.json, the atlas and notices are used, not upstream plugin code or cursors. Forks replacing the default must use artwork they are authorized to distribute and preserve its own license and attribution.

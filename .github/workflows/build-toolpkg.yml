@@ -1,0 +1,32 @@
+name: Build ToolPkg
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: |
+          python3 -m pip install Pillow==11.3.0
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build native host and package
+        run: bash tools/build-toolpkg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clawd_pet-toolpkg
+          path: dist/clawd_pet.toolpkg
+          if-no-files-found: error

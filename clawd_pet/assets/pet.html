@@ -34,6 +34,7 @@ var IMGS = /*__IMGS__*/{};
 var CFG  = /*__CFG__*/{ sleepAfterMs: 300000 };
 // ===== 像素序列帧：{ 状态名: [{src,fps,loop,hold}, ...] }（多个 = 随机挑一个）=====
 var SPR  = /*__SPR__*/{};
+var WHALE_ATLAS = /*__WHALE_ATLAS__*/"";
 
 var w = document.getElementById('w'), flip = document.getElementById('flip');
 var els = {}, cur = null, mode = 'free', side = 'none';
@@ -53,29 +54,50 @@ function has(name) { return !!IMGS[name] || !!SPR[name]; }
 
 // ---- 像素播放器：一张横排雪碧图，按 fps / hold / loop 逐帧画到 32×32 画布 ----
 var cv = document.getElementById('cv'), cx = cv.getContext('2d');
-cx.imageSmoothingEnabled = false;
-if (CFG.leanDeg != null) cv.style.setProperty('--lean', (+CFG.leanDeg || 0) + 'deg');
-if (CFG.leanShift != null) cv.style.setProperty('--shift', (+CFG.leanShift || 0) + '%');
+cv.width = (CFG.canvasWidth || 32)*(CFG.renderScale||1);
+cv.height = (CFG.canvasHeight || 32)*(CFG.renderScale||1);
+if(CFG.renderScale>1) cx.setTransform(CFG.renderScale,0,0,CFG.renderScale,0,0);
+cx.imageSmoothingEnabled = !!CFG.smooth;
+if(CFG.smooth) cv.style.imageRendering='auto';
+if(CFG.importedPack){cv.style.setProperty('--lean','0deg');cv.style.setProperty('--shift','0%');}
+if (!CFG.importedPack && CFG.leanDeg != null) cv.style.setProperty('--lean', (+CFG.leanDeg || 0) + 'deg');
+if (!CFG.importedPack && CFG.leanShift != null) cv.style.setProperty('--shift', (+CFG.leanShift || 0) + '%');
 function wobble() { cv.classList.remove('wob'); void cv.offsetWidth; cv.classList.add('wob'); }
 var sp = { v: null, img: null, f: 0, n: 1, t: null }, sprCache = {};
-function sprImg(src) { if (!sprCache[src]) { var i = new Image(); i.src = src; sprCache[src] = i; } return sprCache[src]; }
+function sprImg(src) { if (!sprCache[src]) { var i = new Image(); i.src = src.indexOf('@builtin-whale/')===0?WHALE_ATLAS[src.slice(15)]:src; sprCache[src] = i; } return sprCache[src]; }
+// A horizontal strip contains whole, equally sized logical frames.
 function sprDraw() {
-  var im = sp.img; if (!im || !im.complete || !im.naturalWidth) return false;
-  sp.n = Math.max(1, Math.round(im.naturalWidth / im.naturalHeight));
-  var fw = im.naturalWidth / sp.n;
-  cx.clearRect(0, 0, 32, 32);
-  cx.drawImage(im, sp.f * fw, 0, fw, im.naturalHeight, 0, 0, 32, 32);
+  var im = sp.img;
+  if (!im || !im.complete) return false;
+  var fw = sp.v.frameWidth || cv.width, fh = sp.v.frameHeight || cv.height;
+  if(sp.v.indices){
+    if(!im.naturalWidth)return null;
+    var f=sp.v.indices[sp.f], r=sp.v.rect, x=(f%sp.v.cols)*fw, y=Math.floor(f/sp.v.cols)*fh;
+    if(x+fw>im.naturalWidth||y+fh>im.naturalHeight)return null;
+    sp.n=sp.v.indices.length;cx.clearRect(0,0,cv.width,cv.height);
+    cx.drawImage(im,x,y,fw,fh,r[0],r[1],r[2],r[3]);return true;
+  }
+  if (!im.naturalWidth || im.naturalHeight !== fh || im.naturalWidth % fw !== 0) {
+    cx.clearRect(0,0,cv.width,cv.height);
+    console.warn('Invalid sprite dimensions: ' + sp.v.src);
+    return null;
+  }
+  sp.n = im.naturalWidth / fw;
+  cx.clearRect(0,0,cv.width,cv.height);
+  cx.drawImage(im,sp.f*fw,0,fw,fh,0,0,cv.width,cv.height);
   return true;
 }
 function sprStep() {
-  if (!sprDraw()) { sp.t = setTimeout(sprStep, 60); return; }
+  var drawn = sprDraw();
+  if (drawn === null) return;
+  if (!drawn) { sp.t = setTimeout(sprStep, 60); return; }
   var v = sp.v, h = (v.hold && v.hold[sp.f]) || 1;
   sp.t = setTimeout(function () {
     if (sp.f + 1 < sp.n) sp.f++;
     else if (v.loop !== false) sp.f = 0;
     else return;            // 不循环：停在最后一帧
     sprStep();
-  }, 1000 / (v.fps || 4) * h);
+  }, v.ms ? v.ms[sp.f] : 1000 / (v.fps || 4) * h);
 }
 function sprStop() { clearTimeout(sp.t); cv.classList.remove('on'); }
 function sprPlay(name) {
