@@ -171,7 +171,8 @@ function Screen(ctx) {
       (st && st.hostError) ? hint(ctx, "错误：" + s(st.hostError)) : ctx.UI.Spacer({ height: 0 }),
       st ? hint(ctx, "Agent 状态监听：" + s(st.runtimeHook) + " · 原生事件 " + ((st.watch || {}).nativeEvents || 0) + " · 兼容事件 " + ((st.watch || {}).fallbackEvents || 0) + " · 执行中工具 " + ((st.watch || {}).activeTools || 0)) : ctx.UI.Spacer({ height: 0 }),
       st && st.runtimeHookStatus ? hint(ctx, "运行时钩子：" + s(st.runtimeHookStatus) + "；工具钩子：" + s(st.toolLifecycleHookStatus)) : ctx.UI.Spacer({ height: 0 }),
-      st && st.init ? hint(ctx, "初始化：" + s(st.init.stage) + (st.init.error ? " · " + s(st.init.error) : "")) : ctx.UI.Spacer({ height: 0 }),
+      st && st.init ? hint(ctx, "初始化：" + s(st.init.stage) + " · 原生宿主：" + s(st.init.hostStage) + (st.init.error ? " · " + s(st.init.error) : "")) : ctx.UI.Spacer({ height: 0 }),
+      hint(ctx, "全局工具钩子已禁用，避免影响 Operit 正常调用。没有原生运行时钩子时仅支持消息事件近似跟随。"),
       st && (st.watch || {}).unscopedTools > 0 ? hint(ctx, "有工具事件缺少对话 ID；仅在开启「同步所有对话」且观察到用户回合时同步；归属仍是推断。") : ctx.UI.Spacer({ height: 0 }),
       ctx.UI.Row({ fillMaxWidth: true, spacing: 8 }, [
         btn(ctx, "显示", "visibility", function () { return call(ctx, "clawd_show").then(refresh); }),
@@ -246,7 +247,7 @@ function Screen(ctx) {
     var w = cfg.watch || {}, id = cfg.idle || {};
     kids.push(card(ctx, "动作与状态", [
       switchRow(ctx, "同步对话状态", "AI 思考、输出或调用工具时，Clawd 做出对应动作", w.enabled !== false, function (v) { return patch({ watch: { enabled: v } }); }),
-      switchRow(ctx, "同步所有对话", "关闭时仅同步绑定对话；兼容钩子缺少对话 ID 时，工具动作仅在全部对话模式可用", w.scope === "all", function (v) { return patch({ watch: { scope: v ? "all" : "bound" } }); }),
+      switchRow(ctx, "同步所有对话", "关闭时仅同步绑定对话；消息兼容模式不再监听全局工具", w.scope === "all", function (v) { return patch({ watch: { scope: v ? "all" : "bound" } }); }),
       switchRow(ctx, "按工具类型区分动作", "终端→调试，搜索→看书，绘图→画画，写文件→搭积木", w.toolDetail !== false, function (v) { return patch({ watch: { toolDetail: v } }); }),
       stepper(ctx, "忙碌阈值", w.busyAt, "次", 1, 2, 30, function (n) { return patch({ watch: { busyAt: n } }); }, "原版皮肤原生模式使用；DSH Go 按活跃会话分级，兼容模式不使用此阈值"),
       stepper(ctx, "过载阈值", w.crazyAt, "次", 1, 3, 60, function (n) { return patch({ watch: { crazyAt: n } }); }, "原版皮肤原生模式使用；DSH Go 与兼容模式不使用此阈值"),
