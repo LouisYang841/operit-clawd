@@ -28,6 +28,15 @@
 
 > 这是 Operit 插件，不是独立 App，需要先装 [Operit](https://github.com/AAswordman/Operit)。
 
+## Agent 工作状态联动与排障
+
+在设置 → 动作与状态中开启「同步对话状态」。如果希望桌宠跟随普通 Operit 对话，开启「同步所有对话」。
+
+- 优先使用 Operit 的 ChatRuntimeHook；原生钩子注册失败时尝试 ToolLifecycleHook，并利用消息落库事件补充思考/完成动作。
+- 兼容模式不是完整的原生 Agent 状态机：消息落库用于近似判断一轮完成；工具事件可能没有 chatId，此时仅在「同步所有对话」模式下使用，不猜测其所属对话。
+- 如果桌宠不跟随，调用 `clawd_status`，检查 `runtimeHookStatus`、`toolLifecycleHookStatus`、`runtimeHookAvailable`、`watch.nativeEvents`、`watch.toolEvents`、`watch.fallbackEvents` 和 `watch.last`。这些字段用于区别 API 缺失、注册失败、无事件与监听范围问题。
+- 兼容监听不会解析 AI 回复正文中的工具标签来推测真实工具调用。新修复仍需在实际 Operit 版本上验证。
+
 ## 更换宠物包
 
 ### 已安装插件的用户（无需 Fork）
