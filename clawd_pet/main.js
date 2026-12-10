@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.7'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.8'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -715,7 +715,7 @@ function onDshNativeState(p) {
 
 // Independent compatibility reducer. Message completion is a candidate, not a
 // guarantee of an entire agent turn. Time never manufactures a success signal.
-let toolLifecycleHookStatus='not_registered';
+let toolLifecycleHookStatus='disabled_for_tool_safety';
 let fallbackWatch={turns:Object.create(null),active:[],seenUsers:[],seenDone:[],reaped:[],done:0,lastSweep:0};
 function fallbackEnabled(){
   return !!settings&&!!settings.watch&&settings.watch.enabled!==false&&watchInfo.nativeEvents===0;
@@ -823,7 +823,8 @@ function touchToolTurns(tool,now,ended){
     t.lastAt=now;if(ended)t.lastToolEnd=now;
   }
 }
-function onToolLifecycleHook(event){
+// Retained for future observer-only API; never registered by this version.
+function observeToolLifecycle(event){
   const name=String(event&&(event.eventName||event.event)||'');
   // Observation only: null is the documented no-decision value. Do not run
   // initialization, UI calls or async work in the synchronous interception path.
@@ -2002,11 +2003,11 @@ reg('status', async function () {
     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
     work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, petPack:{id:settings.pet.packId||'default',meta:activePackMeta,error:petPackError}, migrate: migrateInfo, runtimeHook: watchInfo.nativeEvents > 0 ? 'receiving' : watchInfo.fallbackEvents > 0 ? 'fallback_receiving' : runtimeHookStatus.indexOf('failed:') === 0 ? 'registration_failed' : 'no_events_yet',
     runtimeHookStatus: watchInfo.nativeEvents ? 'observed' : runtimeHookStatus !== 'not_registered' ? runtimeHookStatus : typeof ToolPkg.registerChatRuntimeHook !== 'function' ? 'unavailable_in_this_context' : 'registration_not_observed_in_this_context',
-    toolLifecycleHookStatus: watchInfo.toolEvents ? 'observed' : toolLifecycleHookStatus !== 'not_registered' ? toolLifecycleHookStatus : 'registration_not_observed_in_this_context',
+    toolLifecycleHookStatus: 'disabled_for_tool_safety',
     hookRegistrationLocal: {runtime:runtimeHookStatus,tool:toolLifecycleHookStatus},
     runtimeHookAvailable: typeof ToolPkg.registerChatRuntimeHook === 'function',
     toolLifecycleHookAvailable: typeof ToolPkg.registerToolLifecycleHook === 'function',
-    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'chatId if available; otherwise all only', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'binary_working', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:true },
+    watchCompatibility: { source: watchInfo.nativeEvents ? 'chat_runtime' : watchInfo.fallbackEvents ? 'compatibility' : 'none', toolScope: 'global lifecycle interception disabled; message-only fallback', completion: 'message completion candidate + drained tools + 1.5s debounce; not a native turn end', busyMetric: watchInfo.nativeEvents ? (packMotion()?'active_conversations':'turn_total') : 'message_only', activeTools:fallbackActiveCount(), openTurns:Object.keys(fallbackWatch.turns).length, inferredToolAttribution:false },
     sprReady: sprSrc ? !sprErr : null, sprSrc: sprSrc, sprErr: sprErr,
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
@@ -2125,11 +2126,10 @@ function registerToolPkg() {
     toolLifecycleHookStatus = 'not_needed';
   } catch (e) {
     runtimeHookStatus = 'failed: ' + e;
-    try {
-      if (typeof ToolPkg.registerToolLifecycleHook !== 'function') throw new Error('registerToolLifecycleHook unavailable');
-      ToolPkg.registerToolLifecycleHook({ id: 'clawd_tool_lifecycle', function: onToolLifecycleHook });
-      toolLifecycleHookStatus = 'registered';
-    } catch (err) { toolLifecycleHookStatus = 'failed: ' + err; }
+    // Safety: ToolLifecycleHook also participates in synchronous interception.
+    // The host blocks ordinary tools on hook execution/decoding failure.
+    // No observation-only filter exists in the known API. Do not register it.
+    toolLifecycleHookStatus = 'disabled_for_tool_safety';
   }
   // 标签联动：消息落库 → 读 <clawd>/moodlet；系统提示词 → 告诉 AI 有 <clawd>；渲染 → 主对话卡片
   try { ToolPkg.registerChatMessageHook({ id: 'clawd_chat_message', function: onChatMessageHook }); }
@@ -2214,4 +2214,6 @@ exports.onInputMenuToggle = onInputMenuToggle;
 exports.onPromptInput = onPromptInput;
 exports.onLifecycle = onLifecycle;
 exports.onChatRuntimeHook = onChatRuntimeHook;
+// Keep the old export as a no-op for stale named callbacks during upgrade.
+function onToolLifecycleHook() { return null; }
 exports.onToolLifecycleHook = onToolLifecycleHook;

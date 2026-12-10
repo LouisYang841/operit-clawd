@@ -44,6 +44,8 @@
 - v1.0.7：DSH Go 动画直接读取 `states`、`tiers`、`timings`、`idlePool` 和完成奖励；兼容模式独立使用 thinking/working/attention，不按工具名或调用数猜测复杂动作。缺少 chatId 的工具仅在全部对话模式且已观察到用户回合时跟随，仍可能混入后台工具。保存完成候选，即使有活动工具；等待结束并进行 1.5 秒防重入确认。有归属的新工具可取消候选，无归属工具只延后确认，不删除已收到的完成信号。没有完成消息时不会凭静默庆祝。结果已返回但缺少 finished 的记录 2 秒后回收；长时间无结果的异常工具 10 分钟后静默回收，无活动工具且无完成的回合 5 分钟后静默回收。兼容完成仍不能保证是真正的 Agent 回合结束。
 - `watch.recentEvents` 记录最近 100 条精简事件及忽略原因（不记录正文、参数或结果内容）；`watch.noTurnTools`、`watch.inferredTools`、`watch.resultReaped`、`watch.staleTools`、`watch.unmatchedEnds` 帮助检查误触发与泄漏；`pageWorkSync.page.animation` 显示素材实际动画名。DSH 原始映射参考 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go/blob/main/app/assets/pets/whale-girl/pack.json) 与 [pet_mood.dart](https://github.com/ccch1mneyyy/dsh-Go/blob/main/app/lib/pets/pet_mood.dart)。真机效果需复测。
 
+- **v1.0.8 紧急兼容修复**：不再注册 `registerToolLifecycleHook`。该接口同时参与同步工具拦截，回调异常或返回值解码异常可能阻断 Operit 全局工具调用。原生 ChatRuntimeHook、消息钩子、宠物素材映射及页面同步保留；缺失原生 Hook 的环境暂时仅提供消息驱动的思考/完成近似动画，不能准确跟随工具执行。升级前先禁用旧版插件并彻底退出 Operit，升级后重启，避免旧拦截注册残留。`clawd_status.toolLifecycleHookStatus` 显示 `disabled_for_tool_safety`。本版本尚未真机验证。
+
 ## 更换宠物包
 
 ### 已安装插件的用户（无需 Fork）
