@@ -169,6 +169,9 @@ function Screen(ctx) {
     kids.push(card(ctx, "运行状态", [
       ctx.UI.Text({ text: stLine, style: "bodyMedium", color: (st && st.hostReady) ? C.ok : C.err }),
       (st && st.hostError) ? hint(ctx, "错误：" + s(st.hostError)) : ctx.UI.Spacer({ height: 0 }),
+      st ? hint(ctx, "Agent 状态监听：" + s(st.runtimeHook) + " · 原生事件 " + ((st.watch || {}).nativeEvents || 0) + " · 兼容事件 " + ((st.watch || {}).fallbackEvents || 0)) : ctx.UI.Spacer({ height: 0 }),
+      st && st.runtimeHookStatus ? hint(ctx, "运行时钩子：" + s(st.runtimeHookStatus) + "；工具钩子：" + s(st.toolLifecycleHookStatus)) : ctx.UI.Spacer({ height: 0 }),
+      st && (st.watch || {}).unscopedTools > 0 ? hint(ctx, "有工具事件缺少对话 ID；仅在开启「同步所有对话」时同步这些工具动作。") : ctx.UI.Spacer({ height: 0 }),
       ctx.UI.Row({ fillMaxWidth: true, spacing: 8 }, [
         btn(ctx, "显示", "visibility", function () { return call(ctx, "clawd_show").then(refresh); }),
         btn(ctx, "隐藏", "visibility_off", function () { return call(ctx, "clawd_hide").then(refresh); }),
