@@ -80,8 +80,7 @@ jobs:
             echo "::error::找不到 tag 为 $TAG 的 Release。请先用你自己的 GitHub 账号创建 Release（draft 也可以），再用 release_tag=$TAG 触发本工作流。"
             exit 1
           fi
-          AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .author.login 2>/dev/null \
-                    || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)
+          AUTHOR=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)
           echo "release author: $AUTHOR"
           case "$AUTHOR" in
             *"[bot]")
