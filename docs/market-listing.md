@@ -47,11 +47,11 @@
 
 ## 上架前待办
 
-1. **Release 署名**：用个人账号建 `v1.0.13` Release（draft 亦可），再 `gh workflow run build-toolpkg.yml -f release_tag=v1.0.13` 让 CI 上传资产。
-2. **素材授权**：鲸娘素材为 DSH Go 原作者的 CC BY-NC-SA 4.0，正式上架前最好取得针对本项目的明确授权（草稿见 `docs/dsh-permission-request.md`）。包内已带 `licenses/default-pet/`（`LICENSE.txt` / `NOTICE.md` / `attribution.json` / `pack.json`）。
-3. **`toolpkg_id` 冲突**：本 fork 与原版同为 `clawd_pet`。
+1. **Release 署名**：✅ 已完成。`v1.0.13` 由个人账号 **LouisYang841** 创建（CI 仅上传资产），已转为公开 Release。
+2. **素材授权**：✅ 已获得（维护者确认），无需再向素材作者发请求。包内继续保留 `licenses/default-pet/`（`LICENSE.txt` / `NOTICE.md` / `attribution.json` / `pack.json`）以满足署名与许可展示要求。
+3. **`toolpkg_id`**：**决定保留 `clawd_pet`**（本 fork 与原版同 ID）。
    - 保留：用户升级无感（配置目录 `/sdcard/Download/Operit/plugins/clawd_pet`、私有存储、养成数据全部沿用）；风险是与原版在市场上撞 ID。
    - 更换：需同时改 `manifest.toolpkg_id`、`CFG_DIR`、私有存储 key、市场 origin 记录，且老用户数据需要迁移，属于破坏性变更。
-   - 建议：先按「衍生作品」提交，若市场判定 ID 冲突，再单独做一次带迁移的 ID 变更。
+   - 结论：先按「衍生作品」提交；仅当市场内部以 `toolpkgId` 去重并拒绝时，再单独做一次带迁移的 ID 变更。
 4. **衍生关系**：若原版 ClawdPet 已在市场上架，优先使用市场的二次创作/衍生发布机制，并在详情页保留原仓库与作者署名。
 5. **manifest 署名**：已加 `LouisYang841 (fork maintainer)`，`display_name` 已区分（`ClawdPet · 鲸娘版`）。

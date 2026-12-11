@@ -1,5 +1,7 @@
 # 素材授权沟通草稿（鲸娘 / DSH Go）
 
+> **状态：不需要发送。** 授权已在项目侧获得（维护者确认），本文仅作为沟通记录保留；如后续需要正式书面依据，可直接用下面这份正文。
+
 用途：向 DSH Go / dsh-attention 的素材作者确认「在 ClawdPet · 鲸娘版」这个 fork 中继续内置鲸娘素材并分发，作为上架 Operit 插件市场的明确授权依据。
 
 - 上游素材仓库：https://github.com/AnLifeX/dsh-attention（`assets/pet/`，固定 commit `79af6b3036af95dc3499217a046c4503f7e3d505`）
