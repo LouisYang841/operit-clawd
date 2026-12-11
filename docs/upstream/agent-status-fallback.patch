@@ -1,0 +1,111 @@
+--- a/clawd_pet/main.js
++++ b/clawd_pet/main.js
+@@ -1332,7 +1332,11 @@
+     native: hostReady ? nativeState() : null, busy: busy,
+     speaking: speech.current, queue: speech.queue.length,
+     chat: settings.chat, lastReplyAt: lastReply.at, lastEvent: lastEvent,
+-    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, migrate: migrateInfo, runtimeHook: watchInfo.events > 0 ? 'receiving' : 'no_events_yet'
++    work: curWork, watch: watchInfo, link: linkInfo, battery: batteryInfo, sprites: spriteInfo, migrate: migrateInfo, runtimeHook: watchInfo.events > 0 ? 'receiving' : (fallbackToolEvents > 0 ? 'fallback_receiving' : (runtimeHookStatus.indexOf('failed') === 0 ? 'registration_failed' : 'no_events_yet')),
++    runtimeHookStatus: runtimeHookStatus, toolLifecycleHook: fallbackHookStatus,
++    watchSource: watchInfo.events > 0 ? 'chat_runtime' : (fallbackToolEvents > 0 ? 'tool_lifecycle' : 'none'),
++    watchFallback: { events: fallbackToolEvents, lastTool: watchInfo.lastTool || null,
++                     completion: 'quiet-tools 1.5s debounce (no native turn end)', inferredChatId: true }
+   };
+ });
+ reg('get_config', async function () { return { ok: true, settings: settings }; });
+@@ -1435,11 +1439,19 @@
+     try { ToolPkg.registerAppLifecycleHook({ id: h[0], event: h[1], function: onLifecycle }); }
+     catch (e) { hostError = 'hook ' + h[1] + ': ' + e; }
+   }
+-  // 跟随对话状态（需要 ToolPkg API 1.0.1）
++  // 跟随对话状态（需要 ToolPkg API 1.0.1）；没有就退回工具生命周期事件兼容层
+   try {
++    if (typeof ToolPkg.registerChatRuntimeHook !== 'function') throw new Error('registerChatRuntimeHook unavailable');
+     ToolPkg.registerChatRuntimeHook({ id: 'clawd_chat_runtime', function: onChatRuntimeHook });
+     runtimeHookStatus = 'registered';
+-  } catch (e) { runtimeHookStatus = 'failed: ' + e; }
++  } catch (e) {
++    runtimeHookStatus = 'failed: ' + e;
++    try {
++      if (typeof ToolPkg.registerToolLifecycleHook !== 'function') throw new Error('registerToolLifecycleHook unavailable');
++      ToolPkg.registerToolLifecycleHook({ id: 'clawd_tool_lifecycle', function: onToolLifecycle });
++      fallbackHookStatus = 'registered';
++    } catch (err) { fallbackHookStatus = 'failed: ' + err; }
++  }
+   // 标签联动：消息落库 → 读 <clawd>/moodlet；系统提示词 → 告诉 AI 有 <clawd>；渲染 → 主对话卡片
+   try { ToolPkg.registerChatMessageHook({ id: 'clawd_chat_message', function: onChatMessageHook }); }
+   catch (e) { linkInfo.hookError = 'message: ' + e; }
+@@ -1496,6 +1508,66 @@
+ }
+ function onLifecycle() { try { tryBoot(0); } catch (e) { } return { ok: true }; }
+ let runtimeHookStatus = 'not_registered';
++// ==================== 兼容层：工具生命周期事件 ====================
++// 宿主没有 ToolPkg API 1.0.1 的运行态 Hook（registerChatRuntimeHook）时，桌宠就完全
++// 跟不上 Agent 的状态：不换工作动作、结束不庆祝、出错不显示。这里用所有宿主都有的
++// 工具生命周期事件近似出 onChatRuntime 能吃的伪事件。
++//
++// 两个前提：
++//   · 本 Hook 是观察型：tool_call_intercept 永远返回 allow，绝不参与拦截/阻断别人；
++//   · Hook 是同步回调，所以先 setTimeout 出栈，再做 UI / Host 调用。
++let fallbackHookStatus = 'not_registered';
++let fallbackToolEvents = 0;
++const fallbackTurns = Object.create(null);      // chatId(或 '') → { tools, lastAt, timer }
++function fallbackTurn(id) {
++  const k = String(id || '');
++  if (!fallbackTurns[k]) fallbackTurns[k] = { tools: 0, lastAt: 0, timer: null };
++  return fallbackTurns[k];
++}
++function emitPseudoRuntime(p) {
++  if (!settings) return;
++  setTimeout(function () { try { onChatRuntime({ eventPayload: p }); } catch (e) { lastTickError = 'runtime(fallback): ' + e; } }, 0);
++}
++function onToolLifecycle(event) {
++  const name = String((event && (event.eventName || event.event)) || '');
++  if (name === 'tool_call_intercept') return { action: 'allow' };   // 纯观察，永不阻断
++  try {
++    if (!/^(tool_execution_started|tool_execution_result|tool_execution_error|tool_execution_finished)$/.test(name)) return null;
++    const p = (event && (event.eventPayload || event.payload)) || {};
++    const tool = String(p.toolName || '');
++    // 工具事件常常不带 chatId：绑定了对话时按绑定对话算，否则置空（scope=all 时也放行）
++    const chatId = String(p.chatId || '') || String((settings && settings.chat && settings.chat.chatId) || '');
++    fallbackToolEvents++;
++    watchInfo.fallbackEvents = fallbackToolEvents;
++    watchInfo.lastTool = { at: Date.now(), event: name, tool: tool, chatId: chatId, inferredChat: !p.chatId };
++    if (!settings || busy) return null;                       // 插件自己发的消息不参与
++    if (!(settings.watch && settings.watch.enabled !== false)) return null;
++    const turn = fallbackTurn(chatId);
++    turn.lastAt = Date.now();
++    if (name === 'tool_execution_started') turn.tools++;
++    const count = turn.tools;
++    if (name === 'tool_execution_error') {
++      turn.tools = 0;
++      emitPseudoRuntime({ chatId: chatId, slot: 'main', state: 'error', toolName: tool, currentTurnToolInvocationCount: count });
++      return null;
++    }
++    // 用 executing_tool（而不是 processing）：这样工作动作会跟着工具类型走，
++    // 次数累积到 busyAt / crazyAt 时上游自己会切「手忙脚乱 / 脑子冒烟」
++    emitPseudoRuntime({ chatId: chatId, slot: 'main', state: 'executing_tool', toolName: tool, currentTurnToolInvocationCount: count });
++    // 没有原生 turn 结束信号，只能用「工具安静下来」近似一次完成
++    if (turn.timer) clearTimeout(turn.timer);
++    turn.timer = setTimeout(function () {
++      turn.timer = null;
++      if (!settings || busy) return;
++      if (Date.now() - turn.lastAt < 1200) return;             // 期间又有新工具，等下一轮
++      const n = turn.tools;
++      turn.tools = 0;
++      emitPseudoRuntime({ chatId: chatId, slot: 'main', state: 'completed', currentTurnToolInvocationCount: n, isActive: false });
++    }, 1500);
++  } catch (e) { lastTickError = 'tool hook: ' + e; }
++  return null;
++}
++
+ function onChatRuntimeHook(event) {
+   // 钩子可能在桌宠初始化前就来，先确保启动，但不阻塞
+   if (!settings) { try { tryBoot(0); } catch (e) { } return { ok: true }; }
+@@ -1519,4 +1591,4 @@
+ exports.onInputMenuToggle = onInputMenuToggle;
+ exports.onPromptInput = onPromptInput;
+ exports.onLifecycle = onLifecycle;
+-exports.onChatRuntimeHook = onChatRuntimeHook;
+\ No newline at end of file
++exports.onChatRuntimeHook = onChatRuntimeHook;
