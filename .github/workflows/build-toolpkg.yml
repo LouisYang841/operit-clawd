@@ -71,21 +71,20 @@ jobs:
             echo "::warning::tag $TAG 与 manifest.json 的 version ($V) 不一致，下载方会看到版本对不上"
           fi
           ls -l dist/clawd_pet.toolpkg
-          # 固定抬头（系统要求/安装）+ GitHub 自动生成的 changelog，拼成 release notes
-          HEADER=$(cat .github/release-header.md)
-          AUTO=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" --jq .body 2>/dev/null || true)
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "release $TAG 已存在，覆盖上传 asset"
-            gh release upload "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
-              gh release create "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
-                --title "ClawdPet $TAG" --notes "$HEADER"$'\n\n'"$AUTO"
-            else
-              gh release create "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" \
-                --target "$GITHUB_SHA" --title "ClawdPet $TAG" --notes "$HEADER"$'\n\n'"$AUTO"
-            fi
+          # 发布只「上传资产」，不「创建 Release」：
+          # 插件市场会校验 Release 作者 == 登录账号的 GitHub ID（见 Operit
+          # docs/TODO/market_release_author_verification/1_RemoveReleaseProof.md），
+          # 而 CI 用 GITHUB_TOKEN 建出来的 Release 作者是 github-actions[bot]，会被拒。
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Release $TAG 不存在。请先用你自己的 GitHub 账号创建 Release（可以是 draft），再用 release_tag=$TAG 触发本工作流上传构建产物。"
+            exit 1
           fi
+          AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .author.login)
+          echo "release author: $AUTHOR"
+          case "$AUTHOR" in
+            github-actions[bot]|*"[bot]")
+              echo "::warning::Release 作者是机器人（$AUTHOR），插件市场会因作者不一致而拒绝该资产。请用个人账号重建 Release。" ;;
+          esac
+          gh release upload "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" --clobber
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
             --jq '.url, (.assets[] | "asset: \(.name) \(.size) bytes  \(.url)")'
