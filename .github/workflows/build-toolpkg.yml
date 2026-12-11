@@ -71,20 +71,27 @@ jobs:
             echo "::warning::tag $TAG 与 manifest.json 的 version ($V) 不一致，下载方会看到版本对不上"
           fi
           ls -l dist/clawd_pet.toolpkg
-          # 发布只「上传资产」，不「创建 Release」：
-          # 插件市场会校验 Release 作者 == 登录账号的 GitHub ID（见 Operit
-          # docs/TODO/market_release_author_verification/1_RemoveReleaseProof.md），
+          # 市场会校验 Release 作者 == 登录账号的 GitHub ID
+          # （Operit docs/TODO/market_release_author_verification/1_RemoveReleaseProof.md），
           # 而 CI 用 GITHUB_TOKEN 建出来的 Release 作者是 github-actions[bot]，会被拒。
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::error::Release $TAG 不存在。请先用你自己的 GitHub 账号创建 Release（可以是 draft），再用 release_tag=$TAG 触发本工作流上传构建产物。"
+          # 所以这里只往「已存在的、由你本人创建的 Release」上传资产（draft 也支持），
+          # 绝不自己创建 Release。draft 无法用 tag 查询，只能走 releases 列表找 id。
+          RID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+                  --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          if [ -z "$RID" ]; then
+            echo "::error::找不到 tag 为 $TAG 的 Release（含 draft）。请先用你自己的 GitHub 账号创建 Release，再用 release_tag=$TAG 触发本工作流。"
             exit 1
           fi
-          AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .author.login)
-          echo "release author: $AUTHOR"
+          AUTHOR=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RID" --jq .author.login)
+          echo "release id=$RID author=$AUTHOR"
           case "$AUTHOR" in
-            github-actions[bot]|*"[bot]")
-              echo "::warning::Release 作者是机器人（$AUTHOR），插件市场会因作者不一致而拒绝该资产。请用个人账号重建 Release。" ;;
+            *"[bot]")
+              echo "::warning::Release 作者是机器人（$AUTHOR），插件市场会因作者不一致拒绝该资产；请用个人账号重建 Release。" ;;
           esac
-          gh release upload "$TAG" dist/clawd_pet.toolpkg --repo "$GITHUB_REPOSITORY" --clobber
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
-            --jq '.url, (.assets[] | "asset: \(.name) \(.size) bytes  \(.url)")'
+          OLD=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RID/assets" \
+                  --jq '.[] | select(.name == "clawd_pet.toolpkg") | .id' | head -1)
+          if [ -n "$OLD" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$OLD" > /dev/null; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/releases/$RID/assets?name=clawd_pet.toolpkg" \
+            -H "Content-Type: application/octet-stream" --input dist/clawd_pet.toolpkg > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RID" \
+            --jq '"release: \(.html_url)  draft=\(.draft)", (.assets[] | "asset: \(.name) \(.size) bytes")'
