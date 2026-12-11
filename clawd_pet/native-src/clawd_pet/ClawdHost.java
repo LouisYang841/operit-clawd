@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.media.MediaScannerConnection;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -211,6 +212,43 @@ public final class ClawdHost {
     }
     public static String readLegacyState(String name, boolean oldest) throws Exception {
         return PetStateStore.readLegacy(name, oldest);
+    }
+
+    /**
+     * 让宠物包的素材目录从相册/媒体库里消失。
+     *
+     * 素材释放到 /sdcard/Download/Operit/plugins/clawd_pet/{sprites,petpacks} 后会被
+     * MediaScanner 索引，相册里就多出一堆序列帧。这里往这些目录写 .nomedia，并主动
+     * scanFile 触发一次扫描，让媒体库把已经在库里的条目一起删掉（只写 .nomedia 的话，
+     * 之前已经索引过的旧条目会一直留着）。
+     */
+    public static String hideFromGallery(Context ctx, String root) {
+        try {
+            java.io.File base = new java.io.File(root);
+            if (!base.isDirectory()) return "skip:no-dir";
+            String[] dirs = {
+                base.getAbsolutePath(),
+                new java.io.File(base, "sprites").getAbsolutePath(),
+                new java.io.File(base, "petpacks").getAbsolutePath()
+            };
+            int written = 0, scanned = 0;
+            for (String path : dirs) {
+                java.io.File dir = new java.io.File(path);
+                if (!dir.isDirectory()) continue;
+                java.io.File nomedia = new java.io.File(dir, ".nomedia");
+                if (!nomedia.exists()) {
+                    try { if (nomedia.createNewFile()) written++; } catch (Throwable ignored) {}
+                }
+                try {
+                    MediaScannerConnection.scanFile(ctx.getApplicationContext(),
+                            new String[]{nomedia.getAbsolutePath(), dir.getAbsolutePath()}, null, null);
+                    scanned++;
+                } catch (Throwable ignored) {}
+            }
+            return "ok:written=" + written + " scanned=" + scanned;
+        } catch (Throwable t) {
+            return "fail:" + t;
+        }
     }
 
     public static boolean canOverlay(Context ctx) {

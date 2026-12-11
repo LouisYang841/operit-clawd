@@ -249,7 +249,9 @@ async function importInbox(force) {
   if (!id) return null;
   if (!force && settings.pet.lastImportedPack === id) return null;
   const pack = await readPetPack(id);
-  await persistPackChoice(id,true); petPackError=''; return pack.meta;
+  await persistPackChoice(id,true); petPackError='';
+  await hideGallery();   // 新解出来的宠物包图片同样别进相册
+  return pack.meta;
 }
 async function selectPetPack(id) {
   if (id !== 'default' && id !== 'clawd') await readPetPack(id);
@@ -521,6 +523,19 @@ async function copyOver(src, dst) {
   try { await Tools.Files.deleteFile(dst); } catch (e) { }
   await Tools.Files.copy(src, dst);
 }
+// ==================== 相册污染 ====================
+// 素材释放到 /sdcard/Download/Operit/plugins/clawd_pet 会被 MediaScanner 索引，
+// 相册里就多出一堆序列帧/图集。原生宿主会往这些目录写 .nomedia 并触发一次重扫，
+// 把已经入库的条目一起删掉（只写 .nomedia 的话旧条目会一直留）。
+let galleryState = 'not tried';
+async function hideGallery() {
+  try {
+    if (!hostReady) { galleryState = 'skipped: host not ready'; return; }
+    const r = String(Host.callStatic('hideFromGallery', ctx, CFG_DIR) || '');
+    galleryState = r || 'ok';
+  } catch (e) { galleryState = 'fail: ' + String((e && e.message) || e).slice(0, 120); }
+}
+
 async function ensureSprites(force) {
   const dir = CFG_DIR + '/sprites';
   await ensureDir(dir);
@@ -543,6 +558,7 @@ async function ensureSprites(force) {
   spriteInfo = 'copied ' + n + '/' + SHIP_SPRITES.length + (fail.length ? ' fail: ' + fail.join(',') : '');
   // 「释放动作做过」不等于「素材可用」：没落盘就说清楚现在吃的是内联素材
   if (fail.length || writeFails[dir + '/sprites.json'] || writeFails[dir + '/.pkgver']) spriteInfo += ' | 未落盘，改用内联素材';
+  await hideGallery();   // 刚释放的素材别进相册
 }
 async function saveSettings() {
   if (stateBlocked(settingsState)) { settingsSaved = 'blocked (' + settingsState + ')'; return false; }
@@ -2093,7 +2109,7 @@ reg('status', async function () {
     chatService: chatServiceState, chatFail: chatFail,
     chatApi: Tools.Chat ? Object.keys(Tools.Chat).join(',') : '(no Tools.Chat)',
     settingsState: settingsState, settingsSaved: settingsSaved, statsState:statsState, statsSaved:statsSaved,
-    storage:{backend:'app_private_java',migration:stateMigration}, writeErr: writeFailsStr()
+    storage:{backend:'app_private_java',migration:stateMigration}, gallery: galleryState, writeErr: writeFailsStr()
   };
 });
 reg('get_config', async function () { return { ok: true, settings: settings }; });
