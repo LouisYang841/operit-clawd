@@ -33,7 +33,7 @@
       "parameters": [ { "name": "id", "type": "string", "description": "clawd_petpack_list 返回的宠物包 ID", "required": true } ] },
     { "name": "clawd_get_config", "description": { "zh": "读取 Clawd 完整配置", "en": "Get Clawd config" }, "parameters": [] },
     { "name": "clawd_set_config",
-      "description": { "zh": "合并修改 Clawd 配置（只改提供的字段）。分区：pet{sizeDp,miniHide,longPressMs,doubleTapMs,sleepAfterMin} chat{chatId,chatTitle,autoCreate,hideUserMessage,notifyReply,roleCardId,timeoutMs} bubble{widthDp,maxHeightDp,segmentMs,perCharMs,maxSegmentChars} filter{stripTags,stripCodeBlocks,stripMarkdown} poke{lines,rapidLines,rapidCount}", "en": "Merge-patch Clawd config" },
+      "description": { "zh": "合并修改 Clawd 配置（只改提供的字段）。分区：pet{sizeDp,miniHide,longPressMs,doubleTapMs,sleepAfterMin} chat{chatId,chatTitle,followLatest,hideUserMessage,notifyReply,roleCardId,timeoutMs} bubble{widthDp,maxHeightDp,segmentMs,perCharMs,maxSegmentChars} filter{stripTags,stripCodeBlocks,stripMarkdown} poke{lines,rapidLines,rapidCount}", "en": "Merge-patch Clawd config" },
       "parameters": [ { "name": "patch", "type": "object", "description": "要合并的配置片段，例：{\"pet\":{\"sizeDp\":130}}", "required": true } ] },
     { "name": "clawd_list_chats", "description": { "zh": "列出最近的对话（用于选择要绑定的对话）", "en": "List recent chats" }, "parameters": [] },
     { "name": "clawd_bind_chat",
@@ -72,7 +72,7 @@ exports.clawd_mode = function (p) { p = p || {}; return go('clawd.mode', { mode:
 exports.clawd_show = function () { return go('clawd.show'); };
 exports.clawd_hide = function () { return go('clawd.hide'); };
 exports.clawd_reload = function () { return go('clawd.reload'); };
-exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.15',main:main}; };
+exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.16',main:main}; };
 exports.clawd_status = function () { return go('clawd.status'); };
 exports.clawd_get_config = function () { return go('clawd.get_config'); };
 exports.clawd_archive = function () { return go('clawd.archive'); };

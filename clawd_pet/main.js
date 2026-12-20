@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.15'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.16'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -333,9 +333,10 @@ const DEFAULTS = {
          miniHide: 0.42, miniTrigger: 0.18, longPressMs: 600, doubleTapMs: 300,
          sleepAfterMin: 5 },
   chat: {
-    chatId: '',                 // 绑定的对话 ID；空 = 首次发消息时自动新建
-    chatTitle: '😋 Clawd',      // 自动新建时用的标题
-    autoCreate: true,
+    chatId: '',
+    boundTitle: '',             // 当前对话标题，与新建时的默认标题分开
+    chatTitle: '😋 Clawd',      // 手动新建时用的标题
+    followLatest: true,
     hideUserMessage: false,     // 在对话里隐藏用户这条消息
     notifyReply: false,         // 回复完成发系统通知
     roleCardId: '',             // 可选：指定角色卡
@@ -1098,6 +1099,10 @@ function onChatMessage(event) {
     linkInfo.events++;
     if (!settings) return;
     const sender = String(p.sender || '').toLowerCase();
+    if (sender === 'user' && p.chatId && settings.chat.followLatest && !busy) {
+      bindingRevision++;
+      if (settings.chat.chatId !== p.chatId) setBinding(settings.chat, p.chatId, p.chatTitle);
+    }
     if (sender && sender !== 'ai' && sender !== 'assistant') return;
     if (!linkScope(p.chatId)) return;
     if (busy) return;                       // Clawd 自己发的，sendToChat 会处理
@@ -1586,27 +1591,61 @@ function sayText(text, opts) {
 }
 
 // ==================== 对话 ====================
+function setBinding(chat, id, title) {
+  chat.chatId = id || '';
+  chat.boundTitle = title || '';
+}
+
+// 自动模式每次发送前重新查询，不把过期的缓存当作发送目标。
+let bindingRevision = 0;
+async function followLatestChat() {
+  const chat = settings.chat;
+  if (!chat.followLatest) return '';
+  const revision = ++bindingRevision;
+  const list = () => Tools.Chat.listChats({limit: 1, sort_by: 'updatedAt', sort_order: 'desc'});
+  let result;
+  try {
+    result = await list();
+  } catch (e) {
+    if (!SERVICE_ERR_RE.test(String(e)) || !(await startChatService())) return null;
+    try { result = await list(); } catch (retryError) { return null; }
+  }
+  if (revision !== bindingRevision || chat !== settings.chat || !chat.followLatest) return null;
+  if (!result || result.success === false || !Array.isArray(result.chats)) return null;
+  const latest = result.chats[0];
+  setBinding(chat, latest && latest.id, latest && latest.title);
+  return chat.chatId;
+}
+
 async function ensureChatId() {
   const c = settings.chat;
-  if (c.chatId) {
-    // 校验还存在
-    try {
-      const r = await Tools.Chat.findChat({ query: c.chatId, match: 'exact' });
-      if (r && r.chat && r.chat.id) return c.chatId;
-    } catch (e) { }
+  if (c.followLatest) return followLatestChat();
+  const id = c.chatId;
+  if (!id) return '';
+  // 固定绑定失效时不能改发到其他对话。
+  let match;
+  try {
+    const r = await Tools.Chat.findChat({query:id, match:'exact'});
+    if (r && r.chat && r.chat.id === id) match = r.chat;
+  } catch (e) { }
+  if (!match) {
     try {
       const all = await Tools.Chat.listAll();
-      if (all && all.chats && all.chats.some(function (x) { return x.id === c.chatId; })) return c.chatId;
-    } catch (e) { }
+      if (!all || !Array.isArray(all.chats) || all.success === false) return null;
+      match = all.chats.find(x => x.id === id);
+    } catch (e) { return null; }
   }
-  if (!c.autoCreate) throw new Error('未绑定对话，请在 Clawd 设置里选择一个对话');
-  const created = await Tools.Chat.createNew(undefined, false, c.roleCardId || undefined);
-  const id = created && created.chatId;
-  if (!id) throw new Error('新建对话失败');
-  try { await Tools.Chat.updateTitle(id, speechChatTitle()); } catch (e) { }
-  settings.chat.chatId = id;
-  await saveSettings();
-  return id;
+  if (c !== settings.chat || c.followLatest || c.chatId !== id) return '';
+  setBinding(c, match && match.id, match && match.title);
+  return c.chatId;
+}
+
+function promptBinding(unavailable) {
+  busy = false;
+  setWork(null);
+  chatFail = '';
+  sayText(unavailable ? '暂时找不到可用对话，请打开 Operit 重试，或在 Clawd 设置里绑定对话。' : '先帮我绑定一个对话吧！打开 Clawd 设置 → 绑定对话，选择或新建一个对话。', {anim:'confused'});
+  return {ok:false, needsBinding:true};
 }
 
 // Operit 的发送消息走 send_message_to_ai，它依赖 FloatingChatService；服务未启动时
@@ -1641,6 +1680,7 @@ async function sendToChat(text) {
   setWork('think');
   try {
     const chatId = await ensureChatId();
+    if (!chatId) return promptBinding(chatId === null);
     const c = settings.chat;
     let res;
     try {
@@ -1650,6 +1690,7 @@ async function sendToChat(text) {
       if (!SERVICE_ERR_RE.test(String((e && e.message) || e)) || !(await startChatService())) throw e;
       res = await Tools.Chat.sendMessage(text, chatId, c.roleCardId || undefined, c.senderName || undefined, sendOptions(c));
     }
+    if (res && (res.success === false || res.ok === false)) throw new Error(res.error || res.message || '发送失败');
     chatServiceState = 'connected';
     const raw = (res && res.aiResponse) || '';
     const clean = cleanReply(raw);
@@ -1668,6 +1709,7 @@ async function sendToChat(text) {
     busy = false;
     setWork(null);
     chatFail = String((e && e.message) || e).slice(0, 200);
+    if (/chat (?:not found|does not exist)|(?:对话|聊天)不存在|找不到(?:对话|聊天)/i.test(chatFail)) return promptBinding();
     petPlay('error', 3000);
     sayText(SERVICE_ERR_RE.test(chatFail) ? '连不上 Operit 的聊天服务，把 Operit 切到前台再试一次' : ('呜，没发出去：' + chatFail.slice(0, 60)));
     return { ok: false, error: chatFail };
@@ -2039,6 +2081,7 @@ async function init() {
   if(!(await ensureHost()))throw new Error(hostError);
   initStage='load_settings';
   await loadSettings();
+  if (settings.chat.followLatest) followLatestChat();
   initStage='ensure_sprites';
   try { await ensureSprites(); } catch (e) { spriteInfo = 'error: ' + e; }
   initStage='load_stats';
@@ -2138,7 +2181,10 @@ reg('status', async function () {
     storage:{backend:'app_private_java',migration:stateMigration}, gallery: galleryState, writeErr: writeFailsStr()
   };
 });
-reg('get_config', async function () { return { ok: true, settings: settings }; });
+reg('get_config', async function () {
+  if (settings.chat.followLatest && !busy) await followLatestChat();
+  return { ok: true, settings: settings };
+});
 reg('archive', async function () {
   if (!stats) await loadStats(); else await syncStats();
   const a = await buildArchive();
@@ -2151,6 +2197,12 @@ reg('set_config', async function (p) {
   const before = pageCfg();
   const previousWatch = settings.watch || {};
   settings = deepMerge(settings, p.patch || {});
+  const chatPatch = p.patch && p.patch.chat;
+  if (chatPatch && 'chatId' in chatPatch && !('followLatest' in chatPatch)) {
+    settings.chat.followLatest = false;
+    settings.chat.boundTitle = '';
+  }
+  if (chatPatch && chatPatch.followLatest) await followLatestChat();
   if (settings.watch.enabled === false || previousWatch.scope !== settings.watch.scope) { cancelNativeDshDone(); agentAttentionUntil=0; resetFallbackWatch(); setWork(null); }
   const saved=await saveSettings();
   // 设置页改了标签提示词：同步环境变量镜像，和输入菜单开关保持一致
@@ -2183,6 +2235,7 @@ reg('reload', async function () {
   await sleep(300);
   if(!(await ensureHost(true)))return {ok:false,error:hostError};
   await loadSettings();
+  if (settings.chat.followLatest) followLatestChat();
   try { await ensureSprites(); } catch (e) { spriteInfo = 'error: ' + e; }
   if(hostReady) await checkPackInbox();
   if(settings.pet.visible===false)return {ok:true};
@@ -2218,10 +2271,11 @@ reg('bind_chat', async function (p) {
     const created = await Tools.Chat.createNew(undefined, false, settings.chat.roleCardId || undefined);
     if (!created || !created.chatId) return { ok: false, error: 'create failed' };
     try { await Tools.Chat.updateTitle(created.chatId, p.title || speechChatTitle()); } catch (e) { }
-    settings.chat.chatId = created.chatId;
+    setBinding(settings.chat, created.chatId, p.title || speechChatTitle());
   } else {
-    settings.chat.chatId = String(p.chatId || '');
+    setBinding(settings.chat, String(p.chatId || ''), p.title);
   }
+  settings.chat.followLatest = false;
   const saved=await saveSettings();
   return { ok: true, chatId: settings.chat.chatId, persisted:saved, storageError:saved?'':settingsSaved };
 });

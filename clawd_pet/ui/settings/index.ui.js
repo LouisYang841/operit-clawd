@@ -150,8 +150,8 @@ function Screen(ctx) {
     return call(ctx, "clawd_list_chats").then(function (r) { setChats((r && r.chats) || []); },
       function (e) { setMsg("读取对话失败：" + s(e && e.message || e)); });
   }
-  function bind(id) {
-    return call(ctx, "clawd_bind_chat", { chatId: id }).then(function (r) {
+  function bind(id, title) {
+    return call(ctx, "clawd_bind_chat", { chatId: id, title: title }).then(function (r) {
       setShowPick(false); setMsg(r && r.ok ? (r.persisted === false ? "已绑定，但未保存：" + s(r.storageError) : "已绑定") : "绑定失败：" + s(r && r.error)); return refresh();
     });
   }
@@ -254,7 +254,7 @@ function Screen(ctx) {
         for (var i = 0; i < Math.min(chats.length, 20); i++) {
           (function (c) {
             var on = c.id === ch.chatId;
-            pickKids.push(ctx.UI.Surface({ onClick: function () { return bind(c.id); }, shape: { cornerRadius: 10 },
+            pickKids.push(ctx.UI.Surface({ onClick: function () { return bind(c.id, c.title); }, shape: { cornerRadius: 10 },
               containerColor: on ? C.accentSoft : C.bg, fillMaxWidth: true }, [
               ctx.UI.Column({ fillMaxWidth: true, spacing: 0, padding: { left: 12, right: 12, top: 8, bottom: 8 } }, [
                 ctx.UI.Text({ text: (on ? "✓ " : "") + (c.title || "(无标题)"), style: "bodyMedium", color: C.text }),
@@ -271,14 +271,15 @@ function Screen(ctx) {
       pickKids.push(btn(ctx, "收起", "expand_less", function () { setShowPick(false); }));
     }
     kids.push(card(ctx, "绑定对话", [
-      ctx.UI.Text({ text: ch.chatId ? "当前：" + s(ch.chatTitle) : "尚未绑定，首次发消息时将自动新建「" + s(ch.chatTitle || "默认标题") + "」",
+      ctx.UI.Text({ text: ch.chatId ? "当前：" + s(ch.boundTitle || ch.chatId) : "尚未绑定，请选择或新建对话",
         style: "bodyMedium", color: C.text }),
       ch.chatId ? hint(ctx, "ID " + s(ch.chatId)) : ctx.UI.Spacer({ height: 0 }),
+      switchRow(ctx, "跟随最新活跃对话", "发送前按最近更新时间选择。手动绑定后会关闭跟随。", ch.followLatest !== false,
+        function (v) { return patch({ chat: { followLatest: v } }).then(refresh); }),
       btn(ctx, showPick ? "刷新列表" : "选择或新建对话", "forum", loadChats),
     ].concat(pickKids).concat([
       switchRow(ctx, "隐藏我发出的消息", "绑定对话中只保留 Clawd 的回复", ch.hideUserMessage, function (v) { return patch({ chat: { hideUserMessage: v } }); }),
-      switchRow(ctx, "回复完成后通知", "在其他应用里也能知道回复已就绪", ch.notifyReply, function (v) { return patch({ chat: { notifyReply: v } }); }),
-      switchRow(ctx, "自动创建对话", "未绑定时，首次发消息会新建一个专用对话", ch.autoCreate !== false, function (v) { return patch({ chat: { autoCreate: v } }); })
+      switchRow(ctx, "回复完成后通知", "在其他应用里也能知道回复已就绪", ch.notifyReply, function (v) { return patch({ chat: { notifyReply: v } }); })
     ])));
 
     // 气泡显示
