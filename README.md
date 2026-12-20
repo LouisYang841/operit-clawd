@@ -1,6 +1,6 @@
 # 🦀 ClawdPet · operit-clawd
 
-[Operit](https://github.com/AAswordman/Operit) 的像素桌宠插件：默认内置鲸鱼娘（溟月），保留原版小螃蟹 Clawd，并支持导入自定义宠物包。它会贴着屏幕边缘探头，你双击它就能聊天；AI 干活的时候，它会跟着思考、敲键盘、调工具。
+[Operit](https://github.com/AAswordman/Operit) 的像素桌宠插件：默认使用小螃蟹 Clawd，也可切换到内置鲸鱼娘（溟月），并支持导入自定义宠物包。它会贴着屏幕边缘探头，你双击它就能聊天；AI 干活的时候，它会跟着思考、敲键盘、调工具。
 
 ![showcase](docs/clawd_showcase.gif)
 
@@ -61,10 +61,12 @@
 ### 已安装插件的用户（无需 Fork）
 
 1. 准备 DSH Go schema 1（`pack.json` + PNG）或 Codex V1/V2（`pet.json` + PNG/WebP 图集）宠物包 ZIP。清单和图片须在 ZIP 根目录，或同一个一级子目录中。
-2. 将 ZIP 命名为 `pet-import.zip`，放入 `/sdcard/Download/Operit/plugins/clawd_pet/`，重新启动插件导入。导入成功后会自动选择新宠物。
-3. 如需切换，在同一目录建立 `pet-select.txt`，写入已导入包的 SHA-256 ID（见 `petpacks/` 子目录名）、`default`（内置宠物）或 `clawd`（原版螃蟹），重启插件。成功处理后请求文件会被删除。导入/切换依赖文件访问权限；内置宠物不需要 Shizuku 提供素材文件访问。
+2. 将 ZIP 命名为 `pet-import.zip`，放入 `/sdcard/Download/Operit/plugins/clawd_pet/`，在「设置 → 宠物包」点击「加载 ZIP」。也可重启插件自动导入新包。导入成功后会自动选择新宠物。
+3. 在「设置 → 宠物包」点选小螃蟹、溟月或已导入的宠物即可切换，选择会自动保存。桌宠隐藏时，下次显示生效。升级时保留已选的自定义包。
 
-### Fork 开发者：替换随 ToolPkg 发布的默认宠物
+也可以继续使用文件切换。在同一目录建立 `pet-select.txt`，写入已导入包的 SHA-256 ID（见 `petpacks/` 子目录名）、`whale`（溟月）或 `clawd`（默认小螃蟹，也可写 `default`），重启插件。成功处理后请求文件会被删除。外部包和文件指令需要文件访问权限；内置宠物不需要 Shizuku 提供素材文件访问。
+
+### Fork 开发者：替换随 ToolPkg 发布的第二只内置宠物（替换溟月）
 
 不必改主控 JS，也不必把鲸娘图集上传到自己的仓库。构建脚本优先读取仓库根目录的 `default-pet/`；不存在该目录时，构建脚本只从固定提交的 DSH Go 仓库下载鲸娘清单、22 张 PNG 图集及原始素材声明，并校验锁定的 Git blob 哈希。
 
@@ -87,7 +89,7 @@ DSH Go 则使用 `pack.json` 和清单中 `animations.*.sheet` 引用的所有 P
 | DSH Go | `pack.json` schema 1，保留原 canvas、contentBox、animations、states.idle 等字段，引用同目录 PNG；允许 69×66 等非正方形帧 |
 | Codex V1 | `pet.json`，标准 8 列 × 9 行、192×208 每帧；自定义 grid 需要对应 frame 和 animations |
 | Codex V2 | `pet.json`，spriteVersionNumber=2，标准 8 列 × 11 行、192×208 每帧（1536×2288 图集）；不支持自定义 grid |
-| ClawdPet 原生 | 如要改原版备用皮肤，替换 `clawd_pet/sprites/` 中的横排 PNG 和 `sprites.json`，保持原动作名及统一帧大小；非 32×32 时在 `sprites.json` 中增加 `_canvas` 的 width、height，运行 `python3 tools/inline-sprites.py` 同步内联素材 |
+| ClawdPet 原生 | 如要改原版默认皮肤，替换 `clawd_pet/sprites/` 中的横排 PNG 和 `sprites.json`，保持原动作名及统一帧大小；非 32×32 时在 `sprites.json` 中增加 `_canvas` 的 width、height，运行 `python3 tools/inline-sprites.py` 同步内联素材 |
 
 #### 发言设定（可选）
 
@@ -115,7 +117,7 @@ DSH Go 则使用 `pack.json` 和清单中 `animations.*.sheet` 引用的所有 P
 | `self` | 自我介绍用（写进给 AI 的 `<clawd>` 标签说明） | 20 字 |
 | `emoji` | 对话里标签卡片、输入菜单的前缀 emoji | 4 字符 |
 
-取值优先级：**用户在设置里改过 > 宠物包 `speech` > 插件默认值**（默认台词与 `😋` 前缀）。字段缺失、类型不对或超限时忽略该字段，并在 `clawd_status.petPack.meta.warnings` 记一条，不会导致导入失败。内置默认宠物的台词在仓库根的 `default-pet-speech.json`（`default-pet/speech.json` 优先）。
+取值优先级：**用户在设置里改过 > 宠物包 `speech` > 插件默认值**（默认台词与 `😋` 前缀）。字段缺失、类型不对或超限时忽略该字段，并在 `clawd_status.petPack.meta.warnings` 记一条，不会导致导入失败。第二只内置宠物的台词在仓库根的 `default-pet-speech.json`（`default-pet/speech.json` 优先）。
 
 3. 创建 `attribution.json`，填写真实作者、许可和来源（以下仅为占位示例）：
 
@@ -139,7 +141,7 @@ python3 -m pip install Pillow==11.3.0
 bash tools/build-toolpkg.sh
 ```
 
-产物位于 `dist/clawd_pet.toolpkg`。默认素材构建时需要访问 GitHub Raw；素材会被内联，用户安装后无需联网下载；某些格式的非标准扩展行为由 ClawdPet 的状态调度替代。若要恢复默认鲸娘，删除自定义 `default-pet/` 后重新构建即可。更多信息见 [素材来源和构建](docs/whale-assets.md)。
+产物位于 `dist/clawd_pet.toolpkg`。溟月素材构建时需要访问 GitHub Raw；素材会被内联，用户安装后无需联网下载；某些格式的非标准扩展行为由 ClawdPet 的状态调度替代。若要恢复默认鲸娘，删除自定义 `default-pet/` 后重新构建即可。更多信息见 [素材来源和构建](docs/whale-assets.md)。
 
 ## 可用动作（`anim`）
 

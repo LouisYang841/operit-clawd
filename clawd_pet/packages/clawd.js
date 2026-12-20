@@ -27,6 +27,10 @@
     { "name": "clawd_reload", "description": { "zh": "重载 Clawd（重新加载配置与界面，排障用）", "en": "Reload Clawd" }, "parameters": [] },
     { "name": "clawd_ping", "description": { "zh": "排障：检测工具包装器和主进程 IPC，不初始化桌宠", "en": "Probe wrapper and main IPC without initializing the pet" }, "parameters": [] },
     { "name": "clawd_status", "description": { "zh": "读取 Clawd 运行状态：是否显示、位置、模式、绑定对话、最近事件、错误信息", "en": "Read Clawd status" }, "parameters": [] },
+    { "name": "clawd_petpack_list", "description": { "zh": "列出内置和已导入的宠物包及当前选择", "en": "List available pet packs and selection" }, "parameters": [] },
+    { "name": "clawd_petpack_import", "description": { "zh": "导入插件目录的 pet-import.zip 并切换到该宠物", "en": "Import and activate pet-import.zip" }, "parameters": [] },
+    { "name": "clawd_petpack_select", "description": { "zh": "切换到已安装的宠物包", "en": "Switch pet pack" },
+      "parameters": [ { "name": "id", "type": "string", "description": "clawd_petpack_list 返回的宠物包 ID", "required": true } ] },
     { "name": "clawd_get_config", "description": { "zh": "读取 Clawd 完整配置", "en": "Get Clawd config" }, "parameters": [] },
     { "name": "clawd_set_config",
       "description": { "zh": "合并修改 Clawd 配置（只改提供的字段）。分区：pet{sizeDp,miniHide,longPressMs,doubleTapMs,sleepAfterMin} chat{chatId,chatTitle,autoCreate,hideUserMessage,notifyReply,roleCardId,timeoutMs} bubble{widthDp,maxHeightDp,segmentMs,perCharMs,maxSegmentChars} filter{stripTags,stripCodeBlocks,stripMarkdown} poke{lines,rapidLines,rapidCount}", "en": "Merge-patch Clawd config" },
@@ -68,7 +72,7 @@ exports.clawd_mode = function (p) { p = p || {}; return go('clawd.mode', { mode:
 exports.clawd_show = function () { return go('clawd.show'); };
 exports.clawd_hide = function () { return go('clawd.hide'); };
 exports.clawd_reload = function () { return go('clawd.reload'); };
-exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.12',main:main}; };
+exports.clawd_ping = async function () { const main=await go('clawd.ping');return {ok:main&&main.ok===true,wrapper:'1.0.15',main:main}; };
 exports.clawd_status = function () { return go('clawd.status'); };
 exports.clawd_get_config = function () { return go('clawd.get_config'); };
 exports.clawd_archive = function () { return go('clawd.archive'); };
@@ -76,3 +80,6 @@ exports.clawd_set_config = function (p) { p = p || {}; return go('clawd.set_conf
 exports.clawd_list_chats = function () { return go('clawd.list_chats'); };
 exports.clawd_bind_chat = function (p) { p = p || {}; return go('clawd.bind_chat', { chatId: p.chatId, create: !!p.create, title: p.title }); };
 exports.clawd_test_filter = function (p) { p = p || {}; return go('clawd.test_filter', { text: p.text }); };
+exports.clawd_petpack_list = function () { return go('clawd.petpack_list'); };
+exports.clawd_petpack_import = function () { return go('clawd.petpack_import'); };
+exports.clawd_petpack_select = function (p) { return go('clawd.petpack_select', { id: p && p.id }); };

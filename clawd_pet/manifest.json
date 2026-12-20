@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "toolpkg_id": "clawd_pet",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "api_version": "1.0.1",
   "main": "main.js",
   "author": [
@@ -9,8 +9,8 @@
     "LouisYang841 (fork maintainer)"
   ],
   "display_name": {
-    "zh": "ClawdPet · 鲸娘版",
-    "en": "ClawdPet · Whale Girl"
+    "zh": "ClawdPet",
+    "en": "ClawdPet"
   },
   "description": {
     "zh": "手机上的 Clawd：像素悬浮桌宠，可贴边探头。双击打字和绑定的对话聊天，回复以分段气泡显示；跟随 AI 的思考/调工具/完成状态做动作，AI 也能用 <clawd> 标签让它冒泡、做动作。非官方粉丝作品，AGPL-3.0 开源。",

@@ -16,13 +16,14 @@ function withTimeout(p, ms, label) {
   });
 }
 function call(ctx, name, params) {
+  var packCall = name.indexOf("clawd_petpack_") === 0;
   var cs = candidates(name), lastErr = "unknown";
   function tryAt(i) {
     if (i >= cs.length) return Promise.reject(new Error(String(lastErr)));
-    return withTimeout(ctx.callTool(cs[i], params || {}), TIMEOUT, cs[i]).then(function (raw) {
+    return withTimeout(ctx.callTool(cs[i], params || {}), packCall ? 30000 : TIMEOUT, cs[i]).then(function (raw) {
       if (typeof raw === "string") { var t = raw.trim(); if (!t) return {}; try { return JSON.parse(t); } catch (e) { return { ok: true, raw: t }; } }
       return raw;
-    }, function (e) { lastErr = e; return tryAt(i + 1); });
+    }, function (e) { if (packCall && /^timeout:/.test(s(e.message))) throw e; lastErr = e; return tryAt(i + 1); });
   }
   return tryAt(0);
 }
@@ -93,6 +94,36 @@ function Screen(ctx) {
   var titleP = ctx.useState("newTitle", ""), newTitle = titleP[0], setNewTitle = titleP[1];
   var loadedRef = ctx.useRef("loaded", false);
   var arcP = ctx.useState("arc", null), arc = arcP[0], setArc = arcP[1];
+  var packP = ctx.useState("packs", null), packList = packP[0], setPacks = packP[1];
+  var noteP = ctx.useState("packNote", ""), packNote = noteP[0], setNote = noteP[1];
+  var packBusy = ctx.useRef("packBusy", false);
+  function loadPacks() {
+    return call(ctx, "clawd_petpack_list").then(function (r) {
+      if (!r || !Array.isArray(r.packs)) throw new Error(s(r && r.error) || "宠物包列表不可用");
+      setPacks(r);
+    });
+  }
+  function changePack(action, id) {
+    if (packBusy.current) return;
+    packBusy.current = true;
+    setNote(action === "import" ? "正在加载 ZIP…" : action === "select" ? "正在切换…" : "正在刷新…");
+    var result = "";
+    var task = action === "list" ? Promise.resolve() :
+      call(ctx, "clawd_petpack_" + action, id ? { id: id } : {}).then(function (r) {
+        if (!r || !r.ok) throw new Error(s(r && r.error) || "未收到操作结果");
+        result = cfg.pet.visible === false ? "已保存，下次显示时生效" : "已切换";
+      });
+    return task.catch(function (e) {
+      result = "操作失败：" + s(e.message || e);
+    }).then(loadPacks).then(function () {
+      setNote(result);
+    }, function (e) {
+      setNote(result + " 列表读取失败：" + s(e.message || e));
+    }).then(function () {
+      packBusy.current = false;
+      if (action !== "list") return refresh();
+    });
+  }
   function loadArchive() {
     return call(ctx, "clawd_archive").then(function (r) { if (r && r.ok) setArc(r); }, noop);
   }
@@ -184,6 +215,34 @@ function Screen(ctx) {
         btn(ctx, "贴右", "last_page", function () { return call(ctx, "clawd_mode", { mode: "right" }); })
       ])
     ]));
+
+    var packKids = [];
+    if (packList) {
+      var found = false;
+      packList.packs.forEach(function (item) {
+        var active = item.id === packList.active;
+        if (active) found = true;
+        var detail = item.builtin ? (item.id === "clawd" ? "内置 · 默认" : "内置") :
+          s(item.format) + " · " + item.id.slice(0, 8);
+        packKids.push(ctx.UI.Surface({
+          fillMaxWidth: true, shape: { cornerRadius: 10 }, containerColor: active ? C.accentSoft : C.bg,
+          onClick: active ? noop : function () { return changePack("select", item.id); }
+        }, [ctx.UI.Column({ padding: 12, spacing: 2 }, [
+          ctx.UI.Text({ text: (active ? "✓ " : "") + s(item.name), style: "bodyMedium", color: C.text }),
+          hint(ctx, detail + (active ? " · 已选" : " · 点击切换"))
+        ])]));
+      });
+      if (!found) packKids.push(hint(ctx, "已选宠物包不可用，可重新导入或切换到内置宠物"));
+      if (packList.warning) packKids.push(hint(ctx, packList.warning));
+    }
+    packKids.push(hint(ctx, "将 DSH Go 或 Codex 宠物包放到以下位置，加载后自动切换。"));
+    packKids.push(hint(ctx, "/sdcard/Download/Operit/plugins/clawd_pet/pet-import.zip"));
+    packKids.push(ctx.UI.Row({ spacing: 8 }, [
+      btn(ctx, "加载 ZIP", "add", function () { return changePack("import"); }),
+      btn(ctx, "刷新", "refresh", function () { return changePack("list"); })
+    ]));
+    if (packNote) packKids.push(hint(ctx, packNote));
+    kids.push(card(ctx, "宠物包", packKids));
 
     // 对话
     var ch = cfg.chat || {};
@@ -296,7 +355,7 @@ function Screen(ctx) {
     onLoad: function () {
       if (loadedRef.current) return;
       loadedRef.current = true;
-      return new Promise(function (r) { setTimeout(r, 400); }).then(refresh);
+      return new Promise(function (r) { setTimeout(r, 400); }).then(refresh).then(function () { return changePack("list"); });
     }
   }, [list]);
 }
