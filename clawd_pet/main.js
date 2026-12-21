@@ -11,7 +11,7 @@
 'use strict';
 
 const PKG_ID = 'clawd_pet';
-const PACKAGE_VERSION = '1.0.16'; // build-toolpkg.sh synchronizes this from manifest.json
+const PACKAGE_VERSION = '1.0.17'; // build-toolpkg.sh synchronizes this from manifest.json
 const HOST_CLASS = 'clawd_pet.ClawdHost';
 const DEX_KEY = 'clawd_host_dex';
 const CFG_DIR = '/sdcard/Download/Operit/plugins/clawd_pet';
@@ -519,7 +519,13 @@ async function writeState(name,value){
 async function loadSettings() {
   const r=await readState('settings.json');
   settingsState=r.state;
-  settings=deepMerge(DEFAULTS,r.value||{});
+  // 旧版只有 chatId。必须先判断原配置是否包含跟随选项，再合并默认值。
+  const saved = r.value || {};
+  const chat = Object.assign({}, saved.chat);
+  if (String(chat.chatId || '').trim() && !Object.prototype.hasOwnProperty.call(chat, 'followLatest')) {
+    chat.followLatest = false;
+  }
+  settings = deepMerge(DEFAULTS, Object.assign({}, saved, {chat}));
   if (!settings.pet.packId || settings.pet.packId === 'default') {
     settings.pet = Object.assign({}, settings.pet, {packId:'clawd'});
   }
